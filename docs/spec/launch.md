@@ -22,14 +22,6 @@ A reviewer decides in about 30 seconds, so the top of the README and the repo pa
 - CI badge, Docker image builds, v0.1.0 release with notes
 - Issues enabled, no stray branches, meaningful commit messages
 
-## Profile
-
-- Pin `changesrequested` first, then `auxcord-mcp`, then `ndjson-cli`. Unpin `skills` or give it a README.
-- Rewrite the bio to name the role and stack.
-- Create the profile README repo (a repo named exactly like the GitHub username).
-- Fix the `auxcord-mcp` clone URL, add its license and publish its v0.1.0 release.
-- Post on LinkedIn with the most surprising number from the evals.
-
 ## Be ready to defend
 
 Why that chunk size, why RRF, why a deterministic verifier, how ground truth was labeled, what the local model got wrong and why, and what would change with another week.

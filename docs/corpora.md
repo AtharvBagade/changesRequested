@@ -33,7 +33,7 @@ Every headline number comes from this corpus at this commit.
 | --- | --- |
 | Repo | https://github.com/AtharvBagade/auxcord-mcp |
 | Commit | `9778b370d5347f164c91959f9b62932d3a8cd9b5` (2026-10-02) |
-| License | None yet (the project author's own repo; a license is added in CR-33) |
+| License | None (the project author's own repo) |
 
 Used for fast iteration only. Never report headline numbers from it. It is pinned so dev results stay comparable when the repo changes; bump the hash deliberately.
 
