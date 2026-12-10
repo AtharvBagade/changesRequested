@@ -68,7 +68,7 @@ Contract (`changesrequested.retrieval`):
 
 ## Metrics
 
-Per config: hit@5, hit@8, MRR, recall of relevant symbols at 8, average tokens per retrieved set, and index build time. Report the 30 held-out cases, and show the 10 tuning cases separately.
+Per config: hit@5, hit@8, MRR, recall of relevant symbols at 8, average tokens per retrieved set, and index build time. Report the 30 held-out cases, and show the 10 tuning cases separately. `chreq eval retrieval` computes them; the exact definitions and the results line are in `evals.md` (Study A lines).
 
 ## Hypotheses
 

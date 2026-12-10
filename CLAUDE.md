@@ -27,6 +27,7 @@ These are filled in as the tickets land. Update this section in the same PR that
 - Lint: `ruff check .`
 - Check config: `chreq config check`
 - Fetch corpora: `./scripts/fetch_corpora.sh`
+- Score a Study A retrieval config: `chreq eval retrieval --config A1` (writes `results/study_a/A1.jsonl`; `--cases`, `--repo`, `--out` override the defaults)
 - Index a repo: `chreq index corpora/auxcord-mcp --chunker naive` (writes `indexes/auxcord-mcp/naive/`)
 - Validate eval data: `chreq data validate --repo <checkout> --cases evals/retrieval_cases.jsonl` (or `--bugs evals/seeded_bugs/manifest.jsonl`)
 
