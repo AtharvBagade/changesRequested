@@ -16,7 +16,11 @@ from changesrequested.config import (
     read_config,
 )
 from changesrequested.evals import study_a
-from changesrequested.evals.cases import EvalDataError, load_retrieval_cases
+from changesrequested.evals.cases import (
+    EvalDataError,
+    load_retrieval_cases,
+    load_seeded_bugs,
+)
 from changesrequested.evals.edits import EditError
 from changesrequested.evals.report import ReportError, render_readme
 from changesrequested.evals.validate import validate_bugs_file, validate_cases_file
@@ -153,6 +157,77 @@ def eval_retrieval(
     study_a.write_results(lines, path)
     typer.echo(study_a.summarize(lines))
     typer.echo(f"wrote {len(lines)} lines to {path}")
+
+
+@eval_app.command("review")
+def eval_review(
+    model: Annotated[
+        str | None,
+        typer.Option(help="Model name from config.yaml [default: every available]."),
+    ] = None,
+    manifest: Annotated[
+        Path, typer.Option(help="Seeded-bug manifest JSONL file.")
+    ] = Path("evals/seeded_bugs/manifest.jsonl"),
+    repo: Annotated[
+        Path, typer.Option(help="Checkout the manifest was labeled against.")
+    ] = Path("corpora/structlog"),
+    chunker: Annotated[
+        str, typer.Option(help=f"Index to use, one of: {', '.join(CHUNKERS)}.")
+    ] = "ast",
+    runs: Annotated[int, typer.Option(min=1, help="Runs per case.")] = 3,
+    out: Annotated[
+        Path | None,
+        typer.Option(
+            help="Results file for every model "
+            "[default: results/study_b/<model name>.jsonl, one per model]."
+        ),
+    ] = None,
+) -> None:
+    """Review every seeded bug and clean diff, score it, and write results JSONL."""
+    # Imported here so other commands start without loading LangGraph.
+    from changesrequested.agent.graph import IndexNotFoundError
+    from changesrequested.evals import study_b
+
+    if chunker not in CHUNKERS:
+        typer.echo(f"error: unknown chunker '{chunker}'", err=True)
+        raise typer.Exit(code=1)
+    if not repo.is_dir():
+        typer.echo(f"error: repo not found: {repo}", err=True)
+        raise typer.Exit(code=2)
+    try:
+        config = read_config()
+        if model is not None:
+            entries = [config.get_model(model)]
+        else:
+            entries = config.available_models()
+            for entry in config.models:
+                reason = entry.unavailable_reason()
+                if reason is not None:
+                    typer.echo(f"skipped {entry.name}: {reason}")
+            if not entries:
+                raise ConfigError("no available models")
+        bugs = load_seeded_bugs(manifest)
+    except (ConfigError, EvalDataError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from None
+    every: list[dict] = []
+    for entry in entries:
+        try:
+            lines = study_b.run_model(
+                entry, bugs, repo, chunker, config.settings, runs
+            )
+        except (EditError, IndexNotFoundError, ValueError) as exc:
+            typer.echo(f"error: {entry.name}: {exc}", err=True)
+            raise typer.Exit(code=1) from None
+        typer.echo(study_b.summarize(lines))
+        if out is None:
+            path = study_b.default_out(entry.name, config.settings)
+            study_b.write_results(lines, path)
+            typer.echo(f"wrote {len(lines)} lines to {path}")
+        every += lines
+    if out is not None:
+        study_b.write_results(every, out)
+        typer.echo(f"wrote {len(every)} lines to {out}")
 
 
 @app.command()

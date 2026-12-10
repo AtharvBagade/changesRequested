@@ -29,6 +29,7 @@ These are filled in as the tickets land. Update this section in the same PR that
 - Fetch corpora: `./scripts/fetch_corpora.sh`
 - Render README tables from `results/`: `chreq report` (`--check` exits 1 if the README is out of date)
 - Score a Study A retrieval config: `chreq eval retrieval --config A1` (writes `results/study_a/A1.jsonl`; `--cases`, `--repo`, `--out` override the defaults)
+- Run Study B: `chreq eval review --model <name> --runs 3` (needs `chreq index <repo> --chunker ast` first; without `--model` it runs every available entry and writes `results/study_b/<model name>.jsonl` each; `--manifest`, `--repo`, `--chunker`, `--out` override the defaults)
 - Review a diff: `chreq review --diff <file> --repo <path> --model <name>` (needs `chreq index <path> --chunker ast` first; `--format json` for JSON)
 - Index a repo: `chreq index corpora/auxcord-mcp --chunker naive` (writes `indexes/auxcord-mcp/naive/`)
 - Validate eval data: `chreq data validate --repo <checkout> --cases evals/retrieval_cases.jsonl` (or `--bugs evals/seeded_bugs/manifest.jsonl`)

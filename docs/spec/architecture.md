@@ -86,6 +86,8 @@ models:
   - name: claude-main
     provider: anthropic          # anthropic | google | ollama | vllm
     model: <model id>
+    price_in_per_mtok: <dollars>   # optional, cloud only; Study B cost
+    price_out_per_mtok: <dollars>  # optional, cloud only; Study B cost
   - name: local-main
     provider: ollama
     model: <model id>
@@ -106,6 +108,7 @@ Every provider follows the same rule: a set of required fields, and one conditio
 - An unavailable entry is skipped with an info log. Loading fails only if no entry is available.
 - `chreq review --model <name>` selects one entry. Selecting an unavailable entry is an error that names the missing env var.
 - `chreq eval review` loops over every available entry and reports which entries it skipped.
+- A cloud entry may set `price_in_per_mtok` and `price_out_per_mtok`, in dollars per million tokens. Study B prices each review with them; when either is unset the review's `cost_usd` is null. Local and mock entries cost 0. Prices are left out of the response cache key, so filling them in never forces a new call.
 - `chreq config check` validates the file, pings each local endpoint, and prints one status line per entry. It exits 0 when at least one model is usable.
 - Each cloud provider reads its key from one fixed env var, the SDK default. `chreq` loads a gitignored `./.env` (template: `.env.example`) into the environment without overriding vars that are already set. `config.yaml` is committed and never contains a key.
 - The exact model id and quantization are written into every results line. Do not change an entry's id between runs of the same study.

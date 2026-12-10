@@ -22,9 +22,17 @@ models:
   - name: claude-main
     provider: anthropic
     model: TODO-pick-before-study-b
+    # Dollars per million tokens, for Study B cost. Filled in from the
+    # provider's price page before Study B; unset means cost is reported null.
+    # price_in_per_mtok:
+    # price_out_per_mtok:
   - name: gemini-main
     provider: google
     model: TODO-pick-before-study-b
+    # Dollars per million tokens, for Study B cost. Filled in from the
+    # provider's price page before Study B; unset means cost is reported null.
+    # price_in_per_mtok:
+    # price_out_per_mtok:
   - name: local-main
     provider: ollama
     model: qwen3-coder:30b  # chosen in CR-04, see docs/local-model.md
