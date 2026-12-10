@@ -15,7 +15,8 @@ from changesrequested.config import (
     endpoint_reachable,
     read_config,
 )
-from changesrequested.evals import study_a
+from changesrequested.evals import adjudication, study_a
+from changesrequested.evals.adjudication import DEFAULT_LABELS
 from changesrequested.evals.cases import (
     EvalDataError,
     load_retrieval_cases,
@@ -230,6 +231,42 @@ def eval_review(
         typer.echo(f"wrote {len(every)} lines to {out}")
 
 
+@eval_app.command("unlabeled")
+def eval_unlabeled(
+    results: Annotated[
+        Path | None,
+        typer.Option(
+            help="Study B results file or directory "
+            "[default: <results_dir>/study_b in config.yaml]."
+        ),
+    ] = None,
+    labels: Annotated[
+        Path, typer.Option(help="Adjudication labels JSONL file.")
+    ] = DEFAULT_LABELS,
+) -> None:
+    """List every unmatched Study B finding that has no adjudication label yet."""
+    try:
+        path = results or read_config().settings.results_dir / "study_b"
+        lines = adjudication.read_results(path)
+        findings = adjudication.unmatched_findings(lines)
+        loaded = adjudication.load_labels(labels)
+        stale = adjudication.check_labels(loaded, findings)
+    except (ConfigError, EvalDataError, OSError, ValueError, KeyError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from None
+    todo = adjudication.unlabeled(findings, loaded)
+    for f in todo:
+        typer.echo(
+            f"{f.id}  {f.model_name}  {f.case}  {f.file}:{f.line}  "
+            f"[{f.severity}] {f.claim}"
+        )
+    for finding in stale:
+        typer.echo(f"warning: label {finding} matches no finding in {path}")
+    typer.echo(
+        f"{len(todo)} unlabeled of {len(findings)} unmatched findings in {path}"
+    )
+
+
 @app.command()
 def report(
     results: Annotated[
@@ -239,6 +276,9 @@ def report(
     readme: Annotated[
         Path, typer.Option(help="README to update between its marker comments.")
     ] = Path("README.md"),
+    labels: Annotated[
+        Path, typer.Option(help="Adjudication labels for Study B's false alarms.")
+    ] = DEFAULT_LABELS,
     check: Annotated[
         bool, typer.Option(help="Write nothing; exit 1 if the README is out of date.")
     ] = False,
@@ -247,7 +287,7 @@ def report(
     try:
         results_dir = results or read_config().settings.results_dir
         current = readme.read_bytes().decode("utf-8")
-        rendered = render_readme(current, results_dir)
+        rendered = render_readme(current, results_dir, labels)
     except (ConfigError, ReportError, OSError, ValueError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from None

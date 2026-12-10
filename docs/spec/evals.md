@@ -28,8 +28,27 @@ Retrieval metrics (hit@k, MRR, recall) are defined in `retrieval.md`.
 ## Matching and judging
 
 - Do not use an LLM judge for the headline metrics. Catch rate, citation validity and schema failures are checked by code.
-- The only human step is one adjudication pass: label each unmatched finding as valid or invalid, so a real extra bug is not counted as a false alarm. Store the labels in `evals/adjudication.jsonl`.
+- The only human step is one adjudication pass: label each unmatched finding as valid or invalid, so a real extra bug is not counted as a false alarm. Store the labels in `evals/adjudication.jsonl` (format below).
 - If a judged "comment quality" score is added later, never let a model grade its own output, and hand-check a sample of 20.
+
+### Adjudication
+
+`evals/adjudication.jsonl` (`changesrequested.evals.adjudication`) holds one JSON line per labeled finding:
+
+```json
+{"finding": "c0d4d8cf3792", "model_name": "local-main", "case": "b07", "label": "invalid",
+ "note": "The cache is cleared in reset(), so this cannot go stale."}
+```
+
+- **`finding`:** the 12-hex `id` of an entry in a results line's `unmatched_findings`. The id covers the model name, case, file, line and claim, so one label covers the same finding in every run and rerun.
+- **`model_name`, `case`:** must match the finding the id points at, or the label is rejected. They keep the file readable and catch a pasted wrong id.
+- **`label`:** `valid` (a real extra bug) or `invalid` (a false alarm). **`note`:** a non-empty reason.
+- Every field is required and unknown fields are rejected. A finding labeled twice fails the load. A missing file means nothing is labeled yet.
+- A label whose id matches no unmatched finding in the results (for example, a finding a rerun no longer raises) is reported, never silently dropped: `chreq eval unlabeled` prints a warning and `chreq report` lists it under the Study B table.
+
+`chreq eval unlabeled [--results <file or dir>] [--labels evals/adjudication.jsonl]` lists every unmatched finding in the Study B results that has no label yet, once per id across runs, sorted by model, case, file and line, as `<id>  <model name>  <case>  <file>:<line>  [<severity>] <claim>`. `--results` defaults to `<results_dir>/study_b`; a directory means every `*.jsonl` in it. It ends with `<n> unlabeled of <m> unmatched findings` and exits 0; a labels file that does not load, or a label whose model or case disagrees with its finding, exits 1.
+
+**False-alarm rate** (`adjudication.false_alarms`, added to `study_b_metrics(lines, labels)` as `false_alarm`): unmatched findings labeled `invalid` divided by all verified findings, pooled over runs, so a finding raised in 3 runs counts 3 times, like any other finding. Unmatched findings labeled `valid` are reported over the same total as real extra bugs. Unlabeled unmatched findings are counted separately as `unlabeled` and never as false alarms; while any remain, the rate is `provisional`.
 
 ## Cost control
 
@@ -109,7 +128,7 @@ One JSON line per config, case and run in `results/*.jsonl`.
 **Metrics** (`study_b.study_b_metrics(lines)`, for one model's lines) report each count with its total:
 
 - `catch` and `context_catch` (the `needs_context` bugs only): caught reviews over bug reviews, pooled over runs, with `per_run`, each run's catch count in run order, as the spread.
-- `findings` and `unmatched_findings`: the inputs to the false-alarm rate. The rate itself needs the adjudication labels and is computed with them. `clean_reviews_with_findings` counts clean-diff reviews that raised anything.
+- `findings` and `unmatched_findings`: the inputs to the false-alarm rate. The rate itself needs the adjudication labels: `study_b_metrics(lines, labels)` adds it as `false_alarm` (see Adjudication). `clean_reviews_with_findings` counts clean-diff reviews that raised anything.
 - `citation_validity`: valid over checked, summed over files, lines and evidence ids.
 - `schema_fail` over reviews, and `repaired` over schema failures.
 - `completed` over reviews.
@@ -117,9 +136,11 @@ One JSON line per config, case and run in `results/*.jsonl`.
 
 ## Report
 
-`chreq report [--results <dir>] [--readme README.md] [--check]` (`changesrequested.evals.report`) renders each README table from results files between a pair of marker comments, `<!-- chreq:<name>:start -->` and `<!-- chreq:<name>:end -->`. Only the text between the markers is replaced; the rest of the README is kept byte for byte. `--results` defaults to `results_dir` in `config.yaml`. Each marker must appear exactly once, or the command fails and writes nothing. `--check` writes nothing and exits 1 if the README differs from what would be rendered. The output depends only on the results files, so rerunning on the same results gives a byte-identical README. `report.SECTIONS` maps each marker name to its renderer; Study B adds its own entry and markers.
+`chreq report [--results <dir>] [--readme README.md] [--labels evals/adjudication.jsonl] [--check]` (`changesrequested.evals.report`) renders each README table from results files between a pair of marker comments, `<!-- chreq:<name>:start -->` and `<!-- chreq:<name>:end -->`. Only the text between the markers is replaced; the rest of the README is kept byte for byte. `--results` defaults to `results_dir` in `config.yaml`. Each marker must appear exactly once, or the command fails and writes nothing. `--check` writes nothing and exits 1 if the README differs from what would be rendered. The output depends only on the results files, so rerunning on the same results gives a byte-identical README. `report.SECTIONS` maps each marker name to its renderer, which gets the results directory and the labels file.
 
 **Study A** (`study-a` markers) reads `<results>/study_a/<config>.jsonl` for A1 to A6. Above the tables it prints the pinned values: corpus and `corpus_commit`, `embedding_model`, the A5 `rerank_model` when A5 has results, `k`, the `versions` of every package, and each config's run `date` and short `commit`. Every line must agree on corpus, corpus commit, embedding model, `k` and `versions`, and each config's lines on their date, commit, index build time and reranker; any disagreement or missing field fails the report rather than printing one value. Then come two tables, held-out cases first and tuning cases separately, with one row per config in A1 to A6 order. A config without a results file is shown as `missing`, not dropped. Columns: cases, hit@5 and hit@8 as `n/N (pct%)`, MRR to 2 decimals, recall@8 pooled as `found/total (pct%)`, average tokens, mean latency and index build time. With no Study A results at all, the block says so.
+
+**Study B** (`study-b` markers) reads every `<results>/study_b/*.jsonl` and groups the lines by `model_name`, so one `--out` file holding several models works too; a model, case and run that appears twice fails the report. It reads the labels from `--labels` (default `evals/adjudication.jsonl`; a missing file means nothing is labeled). Above the table it prints the pinned values: corpus and `corpus_commit`, the retrieval `config`, the `versions` of every package, and per model its `model` id, `provider`, `quant`, number of runs, run `date` and short `commit`. Every line must agree on `config`, corpus, corpus commit and `versions`, and each model's lines on `model`, `provider`, `quant`, `date` and `commit`; any disagreement or missing field fails the report. The table has one row per model, sorted by model name, with columns: model id, quant, bug catch and context-dependent catch as `n/N (pct%)` pooled over runs, each followed by its spread across runs (each run's catches, e.g. `4, 5, 5 of 15`), false alarms as `n/N (pct%)` marked `provisional` while any unmatched finding is unlabeled, the unlabeled count (`<n> of <m> unmatched`), real extra bugs as `n/N (pct%)`, citation validity, schema failures and repaired, completion, latency p50 / p95, mean tokens in / out per review, and mean cost per review (`unknown (no price)` when any review's cost is null). A note under the table explains the false-alarm columns and lists any label that matches no finding in the results. With no Study B results at all, the block says so.
 
 ## Rules
 

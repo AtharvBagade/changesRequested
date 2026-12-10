@@ -12,6 +12,15 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
+from changesrequested.evals.adjudication import (
+    DEFAULT_LABELS,
+    Label,
+    check_labels,
+    load_labels,
+    read_results,
+    unmatched_findings,
+)
+from changesrequested.evals.cases import EvalDataError
 from changesrequested.evals.study_a import CONFIGS
 
 SPLITS = (("heldout", "Held-out cases"), ("tuning", "Tuning cases"))
@@ -171,17 +180,194 @@ def _count(part: int, whole: int) -> str:
     return f"{part}/{whole} ({part / whole:.0%})"
 
 
+# Study B.
+
+# Values every Study B line must agree on, and values each model's lines must.
+STUDY_B_PINS = ("config", "corpus", "corpus_commit", "versions")
+MODEL_PINS = ("model", "provider", "quant", "date", "commit")
+
+
+def load_study_b(results_dir: Path) -> dict[str, list[dict]]:
+    """Model name -> its lines, from every <results_dir>/study_b/*.jsonl.
+
+    Models are sorted by name. A model's lines may come from any file (`--out`
+    writes several models to one), but each case and run must appear once.
+    """
+    directory = results_dir / "study_b"
+    if not directory.is_dir():
+        return {}
+    try:
+        lines = read_results(directory)
+    except (EvalDataError, ValueError) as exc:
+        raise ReportError(str(exc)) from None
+    loaded: dict[str, list[dict]] = {}
+    seen = set()
+    for line in lines:
+        key = (line.get("model_name"), line.get("case"), line.get("run"))
+        if None in key:
+            raise ReportError(
+                f"{directory} holds a line without model_name, case or run"
+            )
+        if key in seen:
+            raise ReportError(f"{directory} holds {key[0]} {key[1]} run {key[2]} twice")
+        seen.add(key)
+        loaded.setdefault(str(key[0]), []).append(line)
+    return dict(sorted(loaded.items()))
+
+
+def render_study_b(results: dict[str, list[dict]], labels: dict[str, Label]) -> str:
+    """The Study B block: pinned values, one row per model, then notes."""
+    # Imported here so `chreq report` loads the review graph only when needed.
+    from changesrequested.evals.study_b import study_b_metrics
+
+    if not results:
+        return "_No Study B results yet._\n"
+    every_line = [line for lines in results.values() for line in lines]
+    pins = {key: _one(every_line, key, "Study B") for key in STUDY_B_PINS}
+    models = {
+        name: {key: _one(lines, key, name) for key in MODEL_PINS}
+        for name, lines in results.items()
+    }
+    try:
+        stale = check_labels(labels, unmatched_findings(every_line))
+    except EvalDataError as exc:
+        raise ReportError(str(exc)) from None
+    metrics = {name: study_b_metrics(lines, labels) for name, lines in results.items()}
+    parts = [
+        _render_b_pins(pins, models, metrics),
+        _render_b_table(models, metrics),
+        _render_b_notes(stale),
+    ]
+    return "\n".join(parts)
+
+
+def _render_b_pins(pins: dict, models: dict[str, dict], metrics: dict) -> str:
+    commit = pins["corpus_commit"] or "unpinned"
+    versions = pins["versions"]
+    packages = ", ".join(
+        f"{name} {versions[name] or 'not installed'}" for name in sorted(versions)
+    )
+    rows = [
+        f"- Corpus: {pins['corpus']} at `{commit}`",
+        f"- Retrieval config: `{pins['config']}`",
+        f"- Packages: {packages}",
+    ]
+    for name, model in models.items():
+        sha = model["commit"]
+        rows.append(
+            f"- {name}: `{model['model']}` ({model['provider']}), "
+            f"quant {model['quant'] or NO_VALUE}, {metrics[name]['runs']} runs "
+            f"on {model['date']} at `{str(sha)[:7] if sha else 'unknown'}`"
+        )
+    return "**Pinned versions**\n\n" + "\n".join(rows) + "\n"
+
+
+B_HEADER = (
+    "| Model | Quant | Bug catch | Spread across runs | Context-dependent catch "
+    "| Spread across runs | False alarms | Unlabeled | Real extra bugs "
+    "| Citation validity | Schema failures | Repaired | Completion "
+    "| Latency p50 / p95 | Tokens in / out per review | Cost per review |"
+)
+
+
+def _render_b_table(models: dict[str, dict], metrics: dict[str, dict]) -> str:
+    rows = [B_HEADER, "| " + " | ".join(["---"] * (B_HEADER.count("|") - 1)) + " |"]
+    for name, model in models.items():
+        m = metrics[name]
+        alarms = m["false_alarm"]
+        false_alarm = _fraction(alarms["invalid"])
+        if alarms["provisional"]:
+            false_alarm += " provisional"
+        cells = [
+            f"`{model['model']}`",
+            model["quant"] or NO_VALUE,
+            _fraction(m["catch"]),
+            _spread(m["catch"]),
+            _fraction(m["context_catch"]),
+            _spread(m["context_catch"]),
+            false_alarm,
+            f"{alarms['unlabeled']} of {alarms['unmatched']} unmatched",
+            _fraction(alarms["valid"]),
+            _fraction(m["citation_validity"]),
+            _fraction(m["schema_fail"]),
+            _fraction(m["repaired"]),
+            _fraction(m["completed"]),
+            f"{m['latency_p50_s']:.1f} s / {m['latency_p95_s']:.1f} s",
+            f"{m['tokens_in_mean']:.0f} / {m['tokens_out_mean']:.0f}",
+            _cost(m["cost_usd_mean"]),
+        ]
+        rows.append("| " + " | ".join(cells) + " |")
+    return "\n".join(rows) + "\n"
+
+
+def _render_b_notes(stale: list[str]) -> str:
+    notes = [
+        (
+            "Catches are pooled over runs; the spread lists each run's catches. "
+            "False alarms are unmatched findings labeled invalid in the "
+            "adjudication pass, over all verified findings. A rate marked "
+            "provisional still has unlabeled unmatched findings, which are not "
+            "counted as false alarms. Real extra bugs are unmatched findings "
+            "labeled valid."
+        ),
+    ]
+    if stale:
+        ids = ", ".join(f"`{finding}`" for finding in stale)
+        notes.append(
+            f"Adjudication labels that match no finding in these results "
+            f"({len(stale)}): {ids}."
+        )
+    return "\n\n".join(notes) + "\n"
+
+
+def _fraction(count: dict[str, Any]) -> str:
+    rate = count["rate"]
+    pct = "n/a" if rate is None else f"{rate:.0%}"
+    return f"{count['n']}/{count['total']} ({pct})"
+
+
+def _spread(count: dict[str, Any]) -> str:
+    """Each run's count, e.g. `2, 3, 2 of 3` when every run had 3 cases."""
+    per_run = count["per_run"]
+    if not per_run:
+        return NO_VALUE
+    runs = len(per_run)
+    counts = ", ".join(str(n) for n in per_run)
+    if count["total"] % runs:
+        return counts
+    return f"{counts} of {count['total'] // runs}"
+
+
+def _cost(dollars: float | None) -> str:
+    return "unknown (no price)" if dollars is None else f"${dollars:.4f}"
+
+
 # The README.
 
-# Marker name -> renders its block from the results directory. Study B (CR-40)
-# adds its own entry and markers here.
-SECTIONS: dict[str, Callable[[Path], str]] = {
-    "study-a": lambda results_dir: render_study_a(load_study_a(results_dir)),
+# Marker name -> renders its block from the results directory and the
+# adjudication labels file.
+SECTIONS: dict[str, Callable[[Path, Path], str]] = {
+    "study-a": lambda results_dir, _labels: render_study_a(load_study_a(results_dir)),
+    "study-b": lambda results_dir, labels: render_study_b(
+        load_study_b(results_dir), _read_labels(labels)
+    ),
 }
 
 
-def render_readme(text: str, results_dir: Path) -> str:
-    """The README text with every section's block re-rendered from results."""
+def _read_labels(path: Path) -> dict[str, Label]:
+    try:
+        return load_labels(path)
+    except EvalDataError as exc:
+        raise ReportError(str(exc)) from None
+
+
+def render_readme(
+    text: str, results_dir: Path, labels: Path = DEFAULT_LABELS
+) -> str:
+    """The README text with every section's block re-rendered from results.
+
+    `labels` is the adjudication file; a missing file means nothing is labeled.
+    """
     for name, render in SECTIONS.items():
-        text = replace_block(text, name, render(results_dir))
+        text = replace_block(text, name, render(results_dir, labels))
     return text
