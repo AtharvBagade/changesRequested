@@ -28,7 +28,8 @@ These are filled in as the tickets land. Update this section in the same PR that
 - Lint: `ruff check .`
 - Check config: `chreq config check`
 - Fetch corpora: `./scripts/fetch_corpora.sh`
-- Render README tables from `results/`: `chreq report` (`--check` exits 1 if the README is out of date)
+- Render README tables from `results/`: `chreq report` (`--check` exits 1 if the README is out of date; `--labels` overrides `evals/adjudication.jsonl`)
+- List Study B findings still to adjudicate: `chreq eval unlabeled` (reads `results/study_b/` and `evals/adjudication.jsonl`; `--results`, `--labels` override them)
 - Score a Study A retrieval config: `chreq eval retrieval --config A1` (writes `results/study_a/A1.jsonl`; `--cases`, `--repo`, `--out` override the defaults)
 - Run Study B: `chreq eval review --model <name> --runs 3` (needs `chreq index <repo> --chunker ast` first; without `--model` it runs every available entry and writes `results/study_b/<model name>.jsonl` each; `--manifest`, `--repo`, `--chunker`, `--out` override the defaults; `--no-retrieval` reviews on an empty context, needs no index and writes `results/study_b_no_retrieval/<model name>.jsonl`)
 - Memorization completion probe: `chreq probe memorization --samples <file> --out <file>` (one line per model, corpus and function; `--model`, `--corpora` override the defaults)

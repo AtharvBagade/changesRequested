@@ -22,6 +22,7 @@ from changesrequested.agent.graph import load_context, run_review
 from changesrequested.agent.schemas import Finding
 from changesrequested.agent.state import ReviewState
 from changesrequested.config import AnyModel, CloudModel, LocalModel, Settings
+from changesrequested.evals.adjudication import Label, false_alarms
 from changesrequested.evals.cases import Edit, LineRange, SeededBug
 from changesrequested.evals.edits import build_diff
 from changesrequested.evals.study_a import (
@@ -279,13 +280,16 @@ def _mean(values: list[float]) -> float | None:
     return sum(values) / len(values) if values else None
 
 
-def study_b_metrics(lines: Sequence[dict]) -> dict[str, Any]:
+def study_b_metrics(
+    lines: Sequence[dict], labels: dict[str, Label] | None = None
+) -> dict[str, Any]:
     """The Study B metrics for one model's lines (one config, one model).
 
     Counts come with their totals. `per_run` lists each run's count in run
     order, which is the spread across runs. The false-alarm rate needs the
-    adjudication labels, so this reports its inputs: unmatched findings and
-    all findings.
+    adjudication labels: with `labels` it is added as `false_alarm` (see
+    adjudication.false_alarms); without them only its inputs are reported,
+    unmatched findings and all findings.
     """
     lines = list(lines)
     bugs = [x for x in lines if not x["is_clean"]]
@@ -300,7 +304,7 @@ def study_b_metrics(lines: Sequence[dict]) -> dict[str, Any]:
     latencies = [x["latency_s"] for x in lines]
     costs = [x["cost_usd"] for x in lines]
     schema_fails = sum(1 for x in lines if x["schema_fail"])
-    return {
+    metrics = {
         "reviews": len(lines),
         "runs": len({x["run"] for x in lines}),
         "catch": _catch(bugs),
@@ -321,6 +325,9 @@ def study_b_metrics(lines: Sequence[dict]) -> dict[str, Any]:
         "cost_usd_mean": None if None in costs else _mean(costs),
         "cost_usd_total": None if None in costs else sum(costs),
     }
+    if labels is not None:
+        metrics["false_alarm"] = false_alarms(lines, labels)
+    return metrics
 
 
 def _fraction(count: dict[str, Any]) -> str:

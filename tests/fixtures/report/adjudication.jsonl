@@ -1,0 +1,6 @@
+{"finding": "80d04fd7bdc4", "model_name": "claude-main", "case": "b01", "label": "valid", "note": "Real: the name reaches a dict lookup unchecked."}
+{"finding": "85812400682d", "model_name": "claude-main", "case": "b02", "label": "invalid", "note": "The docstring and the code both use seconds."}
+{"finding": "4641208d3f2d", "model_name": "local-main", "case": "b01", "label": "invalid", "note": "typing is used in an annotation."}
+{"finding": "8f6b191ce84a", "model_name": "local-main", "case": "b02", "label": "invalid", "note": "dev.py checks isatty before adding colors."}
+{"finding": "a21543646320", "model_name": "local-main", "case": "c01", "label": "invalid", "note": "Style opinion, not a bug."}
+{"finding": "0123456789ab", "model_name": "claude-main", "case": "b01", "label": "invalid", "note": "From an earlier run; no longer raised."}
