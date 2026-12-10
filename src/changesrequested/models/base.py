@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Generic, Protocol, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
-from changesrequested.config import CloudModel, LocalModel
+from changesrequested.config import AnyModel
 
 if TYPE_CHECKING:
     from changesrequested.models.cache import ResponseCache
@@ -75,7 +75,7 @@ class StructuredResult(Generic[T]):
 class ModelAdapter(Protocol):
     """One model entry from config.yaml, callable with a prompt and a schema."""
 
-    entry: CloudModel | LocalModel
+    entry: AnyModel
 
     def generate_structured(self, prompt: str, schema: type[T]) -> StructuredResult[T]:
         """Return a validated `schema` instance. Never raises on bad output."""
@@ -85,9 +85,7 @@ class ModelAdapter(Protocol):
 class BaseAdapter(ABC):
     """Cache lookup, provider call, cache store, then validation."""
 
-    def __init__(
-        self, entry: CloudModel | LocalModel, cache: "ResponseCache | None" = None
-    ) -> None:
+    def __init__(self, entry: AnyModel, cache: "ResponseCache | None" = None) -> None:
         self.entry = entry
         self.cache = cache
 

@@ -13,7 +13,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from changesrequested.config import CloudModel, LocalModel
+from changesrequested.config import AnyModel
 from changesrequested.models.base import RawCompletion, Usage
 
 # Relative to the working directory. Gitignored.
@@ -25,9 +25,7 @@ class ResponseCache:
         self.directory = directory
 
     @staticmethod
-    def key(
-        prompt: str, schema: type[BaseModel], entry: CloudModel | LocalModel
-    ) -> str:
+    def key(prompt: str, schema: type[BaseModel], entry: AnyModel) -> str:
         payload = {
             "prompt": prompt,
             "schema": schema.model_json_schema(),

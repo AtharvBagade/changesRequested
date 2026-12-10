@@ -82,7 +82,28 @@ class LocalModel(BaseModel):
         return None
 
 
-ModelEntry = Annotated[CloudModel | LocalModel, Field(discriminator="provider")]
+class MockModel(BaseModel):
+    """A canned-response model for tests and CI. Always available.
+
+    Never listed in the committed config.yaml. `responses` is a JSON file of
+    canned outputs (see models/mock.py), relative to the working directory.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid", str_strip_whitespace=True, str_min_length=1
+    )
+
+    name: str
+    provider: Literal["mock"]
+    model: str
+    responses: Path
+
+    def unavailable_reason(self) -> str | None:
+        return None
+
+
+AnyModel = CloudModel | LocalModel | MockModel
+ModelEntry = Annotated[AnyModel, Field(discriminator="provider")]
 
 
 class Config(BaseModel):
@@ -100,10 +121,10 @@ class Config(BaseModel):
             seen.add(entry.name)
         return self
 
-    def available_models(self) -> list[CloudModel | LocalModel]:
+    def available_models(self) -> list[AnyModel]:
         return [entry for entry in self.models if entry.unavailable_reason() is None]
 
-    def get_model(self, name: str) -> CloudModel | LocalModel:
+    def get_model(self, name: str) -> AnyModel:
         for entry in self.models:
             if entry.name == name:
                 if isinstance(entry, CloudModel) and entry.unavailable_reason():

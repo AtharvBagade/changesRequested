@@ -96,7 +96,9 @@ Every provider follows the same rule: a set of required fields, and one conditio
 | `anthropic` | `name`, `model` | `ANTHROPIC_API_KEY` is set |
 | `google` | `name`, `model` | `GEMINI_API_KEY` is set |
 | `ollama`, `vllm` | `name`, `model`, `endpoint` | `endpoint` is set (no network check) |
+| `mock` | `name`, `model`, `responses` | Always |
 
+- `mock` is for tests and CI only and is never listed in the committed `config.yaml`. `responses` is a JSON file of canned outputs, relative to the working directory (format in `src/changesrequested/models/mock.py`). A test writes its own config that lists the mock entry.
 - A structurally invalid entry, an unknown provider or a duplicate `name` is an error that names the entry.
 - An unavailable entry is skipped with an info log. Loading fails only if no entry is available.
 - `chreq review --model <name>` selects one entry. Selecting an unavailable entry is an error that names the missing env var.
