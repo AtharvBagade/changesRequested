@@ -1,12 +1,12 @@
 """The review graph and how to run it.
 
-    parse_diff -> build_queries -> retrieve -> grade_context -> analyze -> render
-                                   ^              |
-                                   +-- rewrite_query <-+  (insufficient, under cap)
+    parse_diff -> build_queries -> retrieve -> grade_context -> analyze
+                                   ^              |                |
+                                   +-- rewrite_query <-+           v
+                       (insufficient, under cap)          verify -> render
 
 Each edge is one `add_edge` call below (the grading branch is one
-`add_conditional_edges`), so later nodes slot in by replacing an edge: CR-20
-replaces `analyze -> render` with `analyze -> verify -> render`.
+`add_conditional_edges`).
 """
 
 from functools import partial
@@ -32,6 +32,7 @@ NODES = {
     "grade_context": nodes.grade_context,
     "rewrite_query": nodes.rewrite_query,
     "analyze": nodes.analyze,
+    "verify": nodes.verify,
     "render": nodes.render,
 }
 
@@ -54,7 +55,8 @@ def build_graph(ctx: ReviewContext):
         ["analyze", "rewrite_query"],
     )
     graph.add_edge("rewrite_query", "retrieve")
-    graph.add_edge("analyze", "render")  # CR-20: verify goes here
+    graph.add_edge("analyze", "verify")
+    graph.add_edge("verify", "render")
     graph.add_edge("render", END)
     return graph.compile()
 

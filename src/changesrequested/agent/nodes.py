@@ -6,6 +6,7 @@ graph is built, so the state stays plain, serializable data.
 """
 
 import json
+import logging
 import math
 import time
 from dataclasses import dataclass
@@ -16,6 +17,7 @@ from changesrequested.agent import diff as diff_parser
 from changesrequested.agent.prompts import (
     analyze_prompt,
     grade_context_prompt,
+    repair_prompt,
     rewrite_query_prompt,
 )
 from changesrequested.agent.schemas import Analysis, ContextGrade, RewrittenQueries
@@ -26,10 +28,11 @@ from changesrequested.agent.state import (
     Query,
     ReviewState,
 )
+from changesrequested.agent.verify import citable, verify_findings
 from changesrequested.config import Settings
 from changesrequested.indexing.chunkers.ast_python import linked_tests
 from changesrequested.indexing.store import Chunk
-from changesrequested.models.base import ModelAdapter, StructuredResult
+from changesrequested.models.base import ModelAdapter, SchemaFailure, StructuredResult
 from changesrequested.retrieval.base import Retriever
 
 # Results asked of the retriever per query; matches the hit@8 cut in Study A.
@@ -37,6 +40,8 @@ QUERY_TOP_K = 8
 # There is no tokenizer in the stack, so context size is estimated as one
 # token per 4 characters, rounded up. Real counts come from the model's usage.
 CHARS_PER_TOKEN = 4
+
+logger = logging.getLogger(__name__)
 
 ReportFormat = Literal["markdown", "json"]
 Update = dict[str, Any]
@@ -199,17 +204,52 @@ def rewrite_query(state: ReviewState, ctx: ReviewContext) -> Update:
 
 
 def analyze(state: ReviewState, ctx: ReviewContext) -> Update:
-    """One structured call. A schema failure is recorded and gives no findings."""
-    result = ctx.adapter.generate_structured(
-        analyze_prompt(state.diff, state.chunks), Analysis
+    """One structured call, plus one repair call if the output fails validation.
+
+    The repair prompt shows the original request, the invalid output and the
+    validation error. If the repair also fails, there are no findings and
+    `fallback` is set. `schema_fail` records a first-try failure either way.
+    """
+    prompt = analyze_prompt(state.diff, state.chunks)
+    result = ctx.adapter.generate_structured(prompt, Analysis)
+    usage = [*state.usage, _model_usage("analyze", result)]
+    if result.output is not None:
+        return {"usage": usage, "findings": result.output.findings}
+
+    failure = result.failure or SchemaFailure(raw_text="", error="no output")
+    errors = [*state.errors, f"analyze: schema failure: {failure.error}"]
+    repair = ctx.adapter.generate_structured(
+        repair_prompt(prompt, failure.raw_text, failure.error), Analysis
     )
-    update: Update = {"usage": [*state.usage, _model_usage("analyze", result)]}
-    if result.output is None:
-        update["errors"] = [*state.errors, _schema_error("analyze", result)]
-        update["findings"] = []
-    else:
-        update["findings"] = result.output.findings
-    return update
+    usage.append(_model_usage("analyze_repair", repair))
+    update: Update = {"usage": usage, "errors": errors, "schema_fail": True}
+    if repair.output is not None:
+        return {**update, "findings": repair.output.findings, "repaired": True}
+    error = repair.failure.error if repair.failure else "no output"
+    errors.append(f"analyze: repair failed: {error}")
+    return {**update, "findings": [], "fallback": True}
+
+
+def verify(state: ReviewState, ctx: ReviewContext) -> Update:
+    """Drop findings whose file, line or evidence id is not citable; log each."""
+    started = time.perf_counter()
+    allowed = citable(state.files, state.chunks)
+    kept, dropped, counts = verify_findings(state.findings, allowed)
+    for item in dropped:
+        f = item.finding
+        logger.warning(
+            "verify: dropped %s:%s evidence=%s (%s)",
+            f.file,
+            f.line,
+            f.evidence_chunk_ids,
+            ", ".join(item.reasons),
+        )
+    return {
+        "findings": kept,
+        "dropped_findings": dropped,
+        "citations": counts,
+        "usage": _usage(state, "verify", started),
+    }
 
 
 def render(state: ReviewState, ctx: ReviewContext) -> Update:
@@ -248,6 +288,7 @@ def render_markdown(state: ReviewState, model: str) -> str:
             f"- Suggested test: {finding.suggested_test}",
             "",
         ]
+    out += _receipts(state, by_id)
     if state.errors:
         out += ["## Errors", "", *[f"- {error}" for error in state.errors], ""]
     out += [
@@ -268,7 +309,11 @@ def render_json(state: ReviewState, model: str) -> str:
         "model": model,
         "index_id": state.index_id,
         "findings": [f.model_dump() for f in state.findings],
-        "dropped_findings": [f.model_dump() for f in state.dropped_findings],
+        "dropped_findings": [d.model_dump() for d in state.dropped_findings],
+        "citations": state.citations.model_dump(),
+        "schema_fail": state.schema_fail,
+        "repaired": state.repaired,
+        "fallback": state.fallback,
         "errors": state.errors,
         "queries": [q.model_dump() for q in state.queries],
         "context": [c.model_dump(exclude={"text"}) for c in state.chunks],
@@ -276,6 +321,30 @@ def render_json(state: ReviewState, model: str) -> str:
         "usage": [u.model_dump() for u in state.usage],
     }
     return json.dumps(report, indent=2) + "\n"
+
+
+def _receipts(state: ReviewState, by_id: dict[int, ContextChunk]) -> list[str]:
+    """The verifier's section: citation counts and every dropped finding."""
+    c = state.citations
+    counts = (
+        f"Citations valid before dropping: files {c.files_valid}/{c.files_checked}, "
+        f"lines {c.lines_valid}/{c.lines_checked}, "
+        f"evidence ids {c.evidence_valid}/{c.evidence_checked}."
+    )
+    out = [f"## Receipts ({len(state.dropped_findings)} dropped)", "", counts, ""]
+    for item in state.dropped_findings:
+        f = item.finding
+        out.append(
+            f"- Dropped {f.file}:{f.line} ({f.severity}; {', '.join(item.reasons)}): "
+            f"{f.claim} Evidence: {_evidence(f.evidence_chunk_ids, by_id)}"
+        )
+    if state.dropped_findings:
+        out.append("")
+    if state.fallback:
+        out += ["Analysis output failed validation twice: no findings (fallback).", ""]
+    elif state.repaired:
+        out += ["Analysis output failed validation once and was repaired.", ""]
+    return out
 
 
 def _evidence(ids: list[int], by_id: dict[int, ContextChunk]) -> str:

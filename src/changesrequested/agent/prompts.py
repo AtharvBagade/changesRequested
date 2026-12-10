@@ -41,6 +41,28 @@ labeled with its id, file and line range.
 {chunks}
 """
 
+# The one repair attempt: the original request, then the invalid answer and
+# the validation error, asking for corrected output.
+REPAIR = """\
+{request}
+
+## Your previous answer
+
+Your previous answer to the request above failed validation. It was:
+
+```text
+{raw_text}
+```
+
+The validation error was:
+
+```text
+{error}
+```
+
+Answer the request again with corrected JSON only, in the format given above.
+"""
+
 GRADE_CONTEXT = """\
 You are preparing to review a change to a Python repository. Below are the \
 diff and the code retrieved from the repository so far. Do not review the \
@@ -109,6 +131,12 @@ def rewrite_query_prompt(diff: str, missing: list[str]) -> str:
 
 def _chunks(chunks: list[ContextChunk]) -> str:
     return "\n\n".join(_chunk(chunk) for chunk in chunks) or NO_CONTEXT
+
+
+def repair_prompt(request: str, raw_text: str, error: str) -> str:
+    return REPAIR.format(
+        request=request.rstrip("\n"), raw_text=raw_text.rstrip(), error=error.rstrip()
+    )
 
 
 def _chunk(chunk: ContextChunk) -> str:
