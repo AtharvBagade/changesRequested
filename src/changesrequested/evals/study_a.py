@@ -30,6 +30,7 @@ HIT_KS = (5, 8)
 # One token estimate for the whole project: characters / 4, rounded down.
 CHARS_PER_TOKEN = 4
 PINS_SCRIPT = Path("scripts/fetch_corpora.sh")
+WARM_UP_QUERY = "warm up"
 
 Case = DiffCase | QuestionCase
 
@@ -149,8 +150,8 @@ def run_config(
     """One results line per case for config `name` (A1 to A6).
 
     The index is built fresh into a temporary directory and timed. The
-    embedding model is loaded before the clock starts, so neither the build
-    time nor the first case's latency includes loading it.
+    embedding model is loaded before the build clock starts, and one untimed
+    warm-up retrieve runs before the cases, so no timing includes a model load.
     """
     if name not in CONFIGS:
         raise ValueError(f"unknown config '{name}' (known: {', '.join(CONFIGS)})")
@@ -159,7 +160,7 @@ def run_config(
     commit = corpus_commit(repo, read_pins() if pins is None else pins)
     queries = {case.id: case_query(case, repo) for case in cases}
 
-    embed_fn(["warm up"], settings)
+    embed_fn([WARM_UP_QUERY], settings)
     with tempfile.TemporaryDirectory(prefix="chreq-study-a-") as root:
         started = time.perf_counter()
         directory, _ = build_index(repo, config.chunker, settings, Path(root))
@@ -167,6 +168,9 @@ def run_config(
         chunks, vectors = read_store(directory)
 
     retriever = make_retriever(config.retriever, chunks, vectors, settings, embed_fn)
+    # One untimed retrieve loads anything the retriever loads lazily, such as
+    # the reranker's cross-encoder, so no case's latency includes a model load.
+    retriever.retrieve(WARM_UP_QUERY, K)
     shared = {
         "study": "A",
         "config": name,

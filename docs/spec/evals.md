@@ -66,8 +66,8 @@ One JSON line per config, case and run in `results/*.jsonl`.
 - **`hit_at_5`, `hit_at_8`:** any of the top 5 (or 8) chunks is a hit. **`first_hit_rank`** is the 1-based rank of the first hit, or null. **`rr`** is `1 / first_hit_rank`, or 0 when no hit is in the top 8; MRR is its mean.
 - **`recall_at_8`:** `relevant_found / relevant_total`, where `relevant_found` counts the relevant entries overlapped by at least one of the top 8. The summary pools it as summed found over summed total.
 - **`tokens`:** total characters of the top-8 chunk texts divided by 4, rounded down. This is the project's one token estimate.
-- **`latency_s`:** wall time of the `retrieve` call for the case, including embedding the query.
-- **`index_build_s`:** wall time of `build_index` (chunk, embed, write the store) into a fresh temporary directory, once per run. The runner never reuses or writes `indexes/`. The embedding model is loaded before the clock starts, so neither the build time nor the first case's latency includes loading it.
+- **`latency_s`:** wall time of the `retrieve` call for the case, including embedding the query (and reranking, for A5). Before the first case, the runner makes one untimed warm-up `retrieve` per config, so models a retriever loads lazily, such as the cross-encoder, which can take several seconds, are not counted in any case's latency.
+- **`index_build_s`:** wall time of `build_index` (chunk, embed, write the store) into a fresh temporary directory, once per run. The runner never reuses or writes `indexes/`. The embedding model is loaded before the clock starts, so the build time does not include loading it.
 - **`corpus_commit`:** the repo's pin from the `CORPORA` list in `scripts/fetch_corpora.sh`, matched by the repo's directory name, or null for an unpinned repo such as a test fixture. A pinned repo that is its own git checkout must be at its pin, or the run fails.
 - **`commit`:** this repo's `git rev-parse HEAD` in the working directory, or null outside git.
 - **`retrieved`:** the location of each retrieved chunk, best first, for failure analysis.

@@ -186,6 +186,24 @@ def test_run_config_scores_retrieved_chunks() -> None:
     assert not miss["hit_at_8"] and miss["rr"] == 0.0 and miss["recall_at_8"] == 0.0
 
 
+def test_run_config_warms_up_the_retriever_before_timing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    queries: list[str] = []
+
+    class Recording:
+        def retrieve(self, query: str, k: int) -> list:
+            queries.append(query)
+            return []
+
+    monkeypatch.setattr(study_a, "make_retriever", lambda *args: Recording())
+    cases = load_retrieval_cases(CASES)
+    run_config("A3", cases, REPO, SETTINGS, fake_embed, pins={})
+
+    assert queries[0] == study_a.WARM_UP_QUERY
+    assert len(queries) == len(cases) + 1
+
+
 def test_run_config_rejects_unknown_config() -> None:
     with pytest.raises(ValueError, match="unknown config 'A9'"):
         run_config("A9", [], REPO, SETTINGS, fake_embed, pins={})
