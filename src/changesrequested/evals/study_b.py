@@ -188,12 +188,14 @@ def run_model(
     index_root: Path = INDEX_ROOT,
     pins: dict[str, str] | None = None,
     quant_fn: QuantFn = ollama_quant,
+    retrieval: bool = True,
 ) -> list[dict]:
     """One results line per case and run (1-based) for one model entry.
 
-    Raises IndexNotFoundError if the repo has no index for the chunker. The
-    model sees only the diff rebuilt from each case's edits, never its
-    `description` or location.
+    Raises IndexNotFoundError if the repo has no index for the chunker (needed
+    only with retrieval on). The model sees only the diff rebuilt from each
+    case's edits, never its `description` or location. With `retrieval`
+    False the graph runs on an empty context, and every line says so.
     """
     if runs < 1:
         raise ValueError("runs must be at least 1")
@@ -201,11 +203,18 @@ def run_model(
     diffs = {bug.id: build_diff(repo, bug.edits, context=DIFF_CONTEXT) for bug in bugs}
     base_adapter = make_adapter(entry, cache_dir=cache_dir)
     ctx, index_id = load_context(
-        repo, chunker, settings, base_adapter, index_root=index_root
+        repo,
+        chunker,
+        settings,
+        base_adapter,
+        index_root=index_root,
+        retrieval=retrieval,
     )
+    retriever = retriever_name(settings) if retrieval else "none"
     shared = {
         "study": "B",
-        "config": f"{chunker}-{retriever_name(settings)}",
+        "config": f"{chunker}-{retriever}",
+        "retrieval": retrieval,
         "model": entry.model,
         "model_name": entry.name,
         "provider": entry.provider,
@@ -233,8 +242,11 @@ def run_model(
     return lines
 
 
-def default_out(model_name: str, settings: Settings) -> Path:
-    return settings.results_dir / "study_b" / f"{model_name}.jsonl"
+def default_out(model_name: str, settings: Settings, retrieval: bool = True) -> Path:
+    """One file per model. No-retrieval runs go to their own directory, so
+    they never replace normal Study B results."""
+    directory = "study_b" if retrieval else "study_b_no_retrieval"
+    return settings.results_dir / directory / f"{model_name}.jsonl"
 
 
 def write_results(lines: Sequence[dict], out: Path) -> None:

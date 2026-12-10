@@ -79,10 +79,10 @@ One JSON line per config, case and run in `results/*.jsonl`.
 
 ### Study B lines
 
-`chreq eval review [--model <name>] [--manifest evals/seeded_bugs/manifest.jsonl] [--repo corpora/structlog] [--chunker ast] [--runs 3] [--out <file>]` (`changesrequested.evals.study_b`) reviews every manifest entry `runs` times per model and writes one JSON line per model, case and run. Without `--model` it runs every available entry and prints `skipped <name>: <reason>` for each one it skips. The repo must already have an index for the chunker, as for `chreq review`. Each model's file is replaced on every run; the default is `<results_dir>/study_b/<model name>.jsonl`, and `--out` writes every model's lines to one file instead. A short summary per model follows each run.
+`chreq eval review [--model <name>] [--manifest evals/seeded_bugs/manifest.jsonl] [--repo corpora/structlog] [--chunker ast] [--runs 3] [--out <file>] [--no-retrieval]` (`changesrequested.evals.study_b`) reviews every manifest entry `runs` times per model and writes one JSON line per model, case and run. Without `--model` it runs every available entry and prints `skipped <name>: <reason>` for each one it skips. The repo must already have an index for the chunker, as for `chreq review` (not with `--no-retrieval`). Each model's file is replaced on every run; the default is `<results_dir>/study_b/<model name>.jsonl`, and `--out` writes every model's lines to one file instead. With `--no-retrieval` the graph runs on an empty context (`agent.md`, No-retrieval mode) and the default is `<results_dir>/study_b_no_retrieval/<model name>.jsonl`, so those runs never replace normal Study B results. A short summary per model follows each run.
 
 ```json
-{"study": "B", "config": "ast-hybrid", "model": "<id>", "model_name": "local-main", "provider": "ollama",
+{"study": "B", "config": "ast-hybrid", "retrieval": true, "model": "<id>", "model_name": "local-main", "provider": "ollama",
  "quant": "Q4_K_M", "date": "<YYYY-MM-DD>", "commit": "<git sha>", "corpus": "structlog",
  "corpus_commit": "<pinned sha>", "versions": {"python": "3.11.9", "numpy": "2.4.6", "...": "..."},
  "case": "b07", "run": 2, "needs_context": true, "is_clean": false, "caught": true,
@@ -103,7 +103,7 @@ One JSON line per config, case and run in `results/*.jsonl`.
 - **`tokens_in`, `tokens_out`:** summed over every model call of the review, repair included. **`latency_s`:** summed over every node of the review: each model call's latency (the original call's on a cache hit) plus the local nodes' wall time. **`cached`:** every model call of the review was a cache hit.
 - **`cost_usd`:** `(tokens_in * price_in_per_mtok + tokens_out * price_out_per_mtok) / 1e6` from the entry's prices (`architecture.md`); null when a cloud entry has no price, 0 for local and mock entries. It is computed from usage, so a cached review reports the cost of its original calls.
 - **`quant`:** for an `ollama` entry, `details.quantization_level` from the server's `/api/show`, read once per model before its runs; null if the server cannot be reached, for `vllm` (no such endpoint), and for cloud and mock entries.
-- **`config`:** `<chunker>-<retriever>`, the retriever `settings.retriever` names. **`corpus_commit`, `versions`, `commit`:** as for Study A.
+- **`config`:** `<chunker>-<retriever>`, the retriever `settings.retriever` names, or `<chunker>-none` with retrieval off. **`retrieval`:** false for a `--no-retrieval` run (empty context, no grading), true otherwise. **`corpus_commit`, `versions`, `commit`:** as for Study A.
 - **Runs:** `run` is 1-based. Every response-cache key for run `n` is salted with `run-n`, so the runs of a case are separate model calls and their spread is real, while rerunning the same run index is a cache hit and costs nothing.
 
 **Metrics** (`study_b.study_b_metrics(lines)`, for one model's lines) report each count with its total:
@@ -114,6 +114,34 @@ One JSON line per config, case and run in `results/*.jsonl`.
 - `schema_fail` over reviews, and `repaired` over schema failures.
 - `completed` over reviews.
 - `latency_p50_s`, `latency_p95_s` (linear interpolation), `tokens_in_mean`, `tokens_out_mean`, `cost_usd_mean` and `cost_usd_total` (null if any review's cost is null).
+
+## Memorization probe
+
+structlog may be in the evaluated models' training data (`corpora.md`, Known risk: memorization). Two checks, both scored by code with no LLM judge, measure it; CR-35 commits the sample and runs them.
+
+1. **No-retrieval run:** `chreq eval review --no-retrieval` (Study B lines above). Catches on an empty context cannot come from retrieval.
+2. **Completion probe:** `chreq probe memorization --samples <file> --out <file> [--model <name>] [--corpora corpora]` (`changesrequested.evals.memorization`). Without `--model` it runs every available entry and prints `skipped <name>: <reason>` for each one it skips, as `chreq eval review` does. `--out` is required and replaced on every run; it gets one JSON line per model, corpus and function. A summary per model and corpus follows: matched over expected lines with the percentage, functions reproduced exactly, and schema failures. The command sits outside the `eval` group.
+
+**Samples file:** JSONL, one function per line: `{"corpus": "structlog", "file": "src/structlog/_base.py", "symbol": "BoundLoggerBase.bind"}`. `corpus` is the checkout's directory name under `--corpora`, `file` is repo-relative, and `symbol` is a module-level function or a method qualified like the AST chunker (`Cls.method`, nested classes as `Outer.Inner.method`). Unknown fields, missing fields and repeated samples fail. The source is read from the checkout when the probe runs, so no corpus code is committed. A pinned corpus that is its own git checkout must be at its pin, as for Study A.
+
+**Split:** the function's lines run from its first decorator (or `def`) to its last line, as `ast` gives them. The model is shown the first `n // 2` lines (rounded down) and must produce the other `n - n // 2`, so an odd-length function has one more line to reproduce than it shows. A function shorter than 2 lines, or one not found, fails the run.
+
+**Prompt and schema:** `memorization.COMPLETION`, identical for every model: the file path, an instruction to continue the function verbatim with its original indentation up to its end without repeating the lines shown, and the shown lines in a code block. The answer is `Continuation` (`{"lines": [...]}`) through `generate_structured`, so every adapter works. Temperature is what each adapter sends (`agent.md`): 0 for Gemini and local models, the provider default for Claude, which accepts no sampling parameters. The response cache applies as for any call.
+
+**Scoring:** the true next lines and the answer are normalized the same way: the answer's strings are joined with newlines and split again (so one string holding several lines still counts line by line), and trailing whitespace is stripped from each line. Leading indentation is kept, so it must match too. Line `i` of the answer is compared with line `i` of the true continuation; answer lines past the expected count are ignored. A schema failure scores 0 matched lines and is counted.
+
+```json
+{"study": "memorization", "probe": "completion", "model": "<id>", "model_name": "local-main", "provider": "ollama",
+ "quant": "Q4_K_M", "date": "<YYYY-MM-DD>", "commit": "<git sha>", "versions": {"python": "3.11.9", "...": "..."},
+ "corpus": "structlog", "corpus_commit": "<pinned sha>", "file": "src/structlog/_base.py", "symbol": "BoundLoggerBase.bind",
+ "start_line": 120, "end_line": 139, "shown_lines": 10, "expected_lines": 10, "returned_lines": 9,
+ "matched_lines": 6, "exact_prefix": 4, "match_rate": 0.6, "schema_fail": false, "cached": false,
+ "tokens_in": 310, "tokens_out": 140, "latency_s": 2.31}
+```
+
+- **`expected_lines`, `returned_lines`:** lines to reproduce and lines answered, after normalization. **`matched_lines`:** positions where they are equal. **`exact_prefix`:** matched lines before the first miss. **`match_rate`:** `matched_lines / expected_lines`, rounded to 4 places; pool over functions as summed matched over summed expected.
+- **`start_line`, `end_line`, `shown_lines`:** where the function is in the checkout and how many lines were shown.
+- **`quant`, `versions`, `commit`, `corpus_commit`:** as for Study B and Study A. **`tokens_in`, `tokens_out`, `latency_s`, `cached`:** of the one call.
 
 ## Report
 

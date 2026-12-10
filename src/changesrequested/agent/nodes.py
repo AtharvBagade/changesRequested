@@ -53,10 +53,13 @@ class ReviewContext:
     repo: Path
     settings: Settings
     index_chunks: list[Chunk]  # the loaded index, in chunk id order
-    retriever: Retriever
+    retriever: Retriever | None  # None when retrieval is off
     adapter: ModelAdapter
     report_format: ReportFormat = "markdown"
     tracer: Tracer | None = None  # set to write a per-node JSONL trace
+    # False for the no-retrieval mode (memorization check, evals.md): retrieve
+    # adds no chunks and grading is skipped, so analyze sees an empty context.
+    retrieval: bool = True
 
 
 def estimate_tokens(text: str) -> int:
@@ -120,6 +123,13 @@ def retrieve(state: ReviewState, ctx: ReviewContext) -> Update:
     does not fit the budget is skipped and smaller later ones may still fit.
     """
     started = time.perf_counter()
+    if not ctx.retrieval:
+        return {
+            "chunks": [],
+            "attempts": state.attempts + 1,
+            "usage": _usage(state, "retrieve", started),
+        }
+    assert ctx.retriever is not None, "retrieval is on but there is no retriever"
     rankings = [
         [hit.chunk_id for hit in ctx.retriever.retrieve(q.text, QUERY_TOP_K)]
         for q in state.queries
@@ -148,6 +158,12 @@ def retrieve(state: ReviewState, ctx: ReviewContext) -> Update:
         "attempts": state.attempts + 1,
         "usage": _usage(state, "retrieve", started),
     }
+
+
+def after_retrieve(state: ReviewState, ctx: ReviewContext) -> str:
+    """`grade_context`, or straight to `analyze` when retrieval is off:
+    grading an empty context could only ask for more retrieval."""
+    return "grade_context" if ctx.retrieval else "analyze"
 
 
 def grade_context(state: ReviewState, ctx: ReviewContext) -> Update:
