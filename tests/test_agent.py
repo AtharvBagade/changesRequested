@@ -29,6 +29,7 @@ from changesrequested.agent.prompts import (
 )
 from changesrequested.agent.schemas import Finding
 from changesrequested.agent.state import CitationCounts, ReviewState
+from changesrequested.agent.trace import MAX_STRING_CHARS, Tracer
 from changesrequested.cli import app
 from changesrequested.config import MockModel, Settings
 from changesrequested.evals.cases import load_seeded_bugs
@@ -793,3 +794,134 @@ def test_cli_unknown_model(
 
     assert result.exit_code == 1
     assert "unknown model" in result.output
+
+
+# Traces
+
+
+def traced_review(
+    index_root: Path, path: Path, responses: Path = RESPONSES, run_id: str = "r1"
+) -> ReviewState:
+    ctx, index_id = context(index_root, responses=responses)
+    ctx.tracer = Tracer(path, run_id=run_id)
+    return run_review(ctx, smoke_diffs()[0], index_id)
+
+
+def read_trace(path: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def test_trace_has_one_line_per_node_run_with_its_usage(
+    index_root: Path, tmp_path: Path
+) -> None:
+    path = tmp_path / "traces" / "run.jsonl"
+
+    state = traced_review(index_root, path)
+
+    lines = read_trace(path)
+    # The canned grades force one retry, so retrieve and grading run twice.
+    assert [line["node"] for line in lines] == nodes_run(state)
+    assert nodes_run(state) == [
+        "parse_diff",
+        "build_queries",
+        "retrieve",
+        "grade_context",
+        "rewrite_query",
+        "retrieve",
+        "grade_context",
+        "analyze",
+        "verify",
+        "render",
+    ]
+    assert [line["step"] for line in lines] == list(range(len(lines)))
+    assert {line["run_id"] for line in lines} == {"r1"}
+    for line, usage in zip(lines, state.usage, strict=True):
+        assert (
+            line["tokens_in"],
+            line["tokens_out"],
+            line["latency_s"],
+            line["cached"],
+        ) == (usage.tokens_in, usage.tokens_out, usage.latency_s, usage.cached)
+    assert lines[3]["tokens_in"] > 0
+    assert lines[7]["output"]["findings"][0]["line"] == 25
+    assert all("usage" not in line["output"] for line in lines)
+
+
+def test_trace_truncates_long_strings(index_root: Path, tmp_path: Path) -> None:
+    path = tmp_path / "run.jsonl"
+
+    state = traced_review(index_root, path)
+
+    traced_chunks = read_trace(path)[2]["output"]["chunks"]
+    assert any(c["text"].endswith(" chars]") for c in traced_chunks)
+    for chunk, traced_chunk in zip(state.chunks, traced_chunks, strict=False):
+        if len(chunk.text) > MAX_STRING_CHARS:
+            assert traced_chunk["text"] == (
+                f"{chunk.text[:MAX_STRING_CHARS]}...[{len(chunk.text)} chars]"
+            )
+        else:
+            assert traced_chunk["text"] == chunk.text
+
+
+def test_trace_input_hashes_are_stable_across_identical_runs(
+    index_root: Path, tmp_path: Path
+) -> None:
+    first, second = tmp_path / "a.jsonl", tmp_path / "b.jsonl"
+
+    traced_review(index_root, first, run_id="a")
+    traced_review(index_root, second, run_id="b")
+
+    hashes = [line["input_hash"] for line in read_trace(first)]
+    assert hashes == [line["input_hash"] for line in read_trace(second)]
+    assert len(set(hashes)) == len(hashes)  # every node saw a different state
+
+
+def test_trace_gives_the_repair_its_own_line(index_root: Path, tmp_path: Path) -> None:
+    responses = tmp_path / "bad.json"
+    responses.write_text(
+        json.dumps({"ContextGrade": [SUFFICIENT], "Analysis": ["not json"]})
+    )
+    path = tmp_path / "run.jsonl"
+
+    state = traced_review(index_root, path, responses=responses)
+
+    lines = read_trace(path)
+    assert [line["node"] for line in lines] == nodes_run(state)
+    analyze, repair = lines[-4], lines[-3]
+    assert (analyze["node"], repair["node"]) == ("analyze", "analyze_repair")
+    assert analyze["output"]["fallback"] is True
+    assert repair["output"] is None
+    assert repair["input_hash"] == analyze["input_hash"]
+    assert repair["tokens_out"] == state.usage[-3].tokens_out > 0
+
+
+def test_no_trace_file_without_a_tracer(index_root: Path, tmp_path: Path) -> None:
+    ctx, index_id = context(index_root)
+    before = sorted(tmp_path.rglob("*"))
+
+    run_review(ctx, smoke_diffs()[0], index_id)
+
+    assert ctx.tracer is None
+    assert sorted(tmp_path.rglob("*")) == before
+
+
+def test_cli_trace_flag_writes_the_trace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, index_root: Path
+) -> None:
+    path = tmp_path / "out" / "trace.jsonl"
+
+    result = review(tmp_path, monkeypatch, "--trace", str(path))
+
+    assert result.exit_code == 0, result.output
+    lines = read_trace(path)
+    assert lines[0]["node"] == "parse_diff" and lines[-1]["node"] == "render"
+    assert len({line["run_id"] for line in lines}) == 1
+
+
+def test_cli_without_trace_flag_writes_no_trace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, index_root: Path
+) -> None:
+    result = review(tmp_path, monkeypatch)
+
+    assert result.exit_code == 0, result.output
+    assert not [p for p in tmp_path.rglob("*.jsonl") if "indexes" not in p.parts]

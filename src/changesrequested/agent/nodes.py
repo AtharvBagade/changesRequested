@@ -28,6 +28,7 @@ from changesrequested.agent.state import (
     Query,
     ReviewState,
 )
+from changesrequested.agent.trace import Tracer
 from changesrequested.agent.verify import citable, verify_findings
 from changesrequested.config import Settings
 from changesrequested.indexing.chunkers.ast_python import linked_tests
@@ -55,6 +56,7 @@ class ReviewContext:
     retriever: Retriever
     adapter: ModelAdapter
     report_format: ReportFormat = "markdown"
+    tracer: Tracer | None = None  # set to write a per-node JSONL trace
 
 
 def estimate_tokens(text: str) -> int:

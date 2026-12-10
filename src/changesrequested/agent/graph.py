@@ -17,6 +17,7 @@ from langgraph.graph import END, START, StateGraph
 from changesrequested.agent import nodes
 from changesrequested.agent.nodes import ReportFormat, ReviewContext
 from changesrequested.agent.state import ReviewState
+from changesrequested.agent.trace import traced
 from changesrequested.config import Settings
 from changesrequested.indexing.build import INDEX_ROOT, index_dir
 from changesrequested.indexing.embed import embed
@@ -44,7 +45,10 @@ class IndexNotFoundError(Exception):
 def build_graph(ctx: ReviewContext):
     graph = StateGraph(ReviewState)
     for name, node in NODES.items():
-        graph.add_node(name, partial(node, ctx=ctx))
+        bound = partial(node, ctx=ctx)
+        if ctx.tracer is not None:
+            bound = traced(name, bound, ctx.tracer)
+        graph.add_node(name, bound)
     graph.add_edge(START, "parse_diff")
     graph.add_edge("parse_diff", "build_queries")
     graph.add_edge("build_queries", "retrieve")

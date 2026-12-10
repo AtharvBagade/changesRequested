@@ -51,7 +51,7 @@ A Pydantic model passed between nodes: `diff`, `index_id`, `queries`, `chunks`, 
   - evidence: every id in `evidence_chunk_ids` is a retrieved chunk's id. Otherwise `bad_evidence`. An empty list is valid, because the prompt allows it when the diff alone shows the problem.
   A finding failing any check moves to `dropped_findings` as a `DroppedFinding` with every reason it failed, and is logged as a warning. Before dropping, `citations` (`CitationCounts`) records `findings` and, for files, lines and evidence ids, how many were checked and how many were valid (`files_checked`, `files_valid`, `lines_checked`, `lines_valid`, `evidence_checked`, `evidence_valid`; one file and one line per finding, every listed evidence id). Citation validity in `evals.md` is computed from these.
 - `render` writes Markdown by default, or JSON with `--format json` (findings, dropped findings with reasons, citation counts, `schema_fail`, `repaired`, `fallback`, errors, queries, context chunk metadata without text, attempts, usage). The Markdown report has a `Receipts` section after the findings: the citation counts, each dropped finding with its reasons, and a line when the output was repaired or fell back. `render` cannot time itself, so the report's usage table ends at `verify`.
-- CLI: `chreq review --diff <file> --repo <checkout> --model <name> [--chunker ast] [--format markdown|json]` prints the report to stdout. The diff must apply to the checkout the index was built from.
+- CLI: `chreq review --diff <file> --repo <checkout> --model <name> [--chunker ast] [--format markdown|json] [--trace <path>]` prints the report to stdout (`--trace`: see Traces). The diff must apply to the checkout the index was built from.
 
 ## Nodes
 
@@ -75,3 +75,17 @@ A Pydantic model passed between nodes: `diff`, `index_id`, `queries`, `chunks`, 
 ## Traces
 
 Write a JSONL trace per run: node, input hash, output, tokens, latency. A Langfuse or LangSmith screenshot of one run is optional for the README.
+
+### Contract (`src/changesrequested/agent/trace.py`)
+
+- `Tracer(path, run_id)` truncates `path` (creating its directory) and appends one JSON line per usage entry a node adds, in run order. `ReviewContext.tracer` defaults to `None`; then `build_graph` binds the nodes unwrapped and no file is written. With a tracer, `build_graph` wraps each bound node with `traced(name, node, tracer)`, so nodes do not know about tracing.
+- One line per node run: a node that runs twice in the retry loop writes two lines. `analyze` writes a second line, `analyze_repair`, when it makes the repair call. So the lines' `node` values equal `[u.node for u in state.usage]`.
+- Line fields: `run_id`, `step` (0-based line index in the run), `node`, `input_hash`, `output`, `tokens_in`, `tokens_out`, `latency_s`, `cached`. The last four are copied from the line's `NodeUsage`. There is no timestamp.
+- `input_hash`: SHA-256 hex of the canonical JSON (sorted keys, no spaces) of the node's whole input state except `usage`, whose latencies differ between identical runs. Identical runs give identical hashes. The `analyze_repair` line repeats `analyze`'s hash.
+- `output`: the node's state update without `usage`, as JSON data. Any string longer than 300 characters (`MAX_STRING_CHARS`: chunk texts, the report) is cut to its first 300 characters followed by `...[N chars]`, where N is the full length. The `analyze_repair` line has `output: null`; the node's result is on the `analyze` line.
+- Traces hold state only: no prompts, settings, environment variables or API keys.
+- CLI: `chreq review ... --trace <path>` writes the trace with a random 12-hex-character `run_id`. Off by default. The Study B runner should write one file per case and run under its results directory (for example `results/study_b/traces/<model>/<case>-<run>.jsonl`) and pass its own `run_id`.
+
+```json
+{"run_id": "r1", "step": 3, "node": "grade_context", "input_hash": "71d40e5b…", "output": {"sufficient": false, "missing": ["the signature of ledger.fees.late_fee_cents"]}, "tokens_in": 971, "tokens_out": 20, "latency_s": 0.001, "cached": false}
+```
