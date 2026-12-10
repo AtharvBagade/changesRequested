@@ -8,7 +8,7 @@ in `ADAPTERS`.
 import importlib
 from pathlib import Path
 
-from changesrequested.config import CloudModel, LocalModel
+from changesrequested.config import AnyModel
 from changesrequested.models.base import ModelAdapter
 from changesrequested.models.cache import DEFAULT_CACHE_DIR, ResponseCache
 
@@ -17,6 +17,8 @@ ADAPTERS: dict[str, str] = {
     "ollama": "changesrequested.models.local:LocalAdapter",
     "vllm": "changesrequested.models.local:LocalAdapter",
     "google": "changesrequested.models.gemini:GeminiAdapter",
+    # Tests and CI only; never listed in the committed config.yaml.
+    "mock": "changesrequested.models.mock:MockAdapter",
 }
 
 
@@ -25,7 +27,7 @@ class UnsupportedProviderError(Exception):
 
 
 def make_adapter(
-    entry: CloudModel | LocalModel,
+    entry: AnyModel,
     *,
     cache_dir: Path | None = DEFAULT_CACHE_DIR,
 ) -> ModelAdapter:
