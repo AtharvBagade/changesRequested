@@ -79,6 +79,32 @@ class NodeUsage(BaseModel):
     cached: bool = False
 
 
+DropReason = Literal["bad_file", "bad_line", "bad_evidence"]
+
+
+class DroppedFinding(BaseModel):
+    """A finding the verifier removed, with every check it failed."""
+
+    finding: Finding
+    reasons: list[DropReason]
+
+
+class CitationCounts(BaseModel):
+    """Citations checked by `verify`, counted before anything is dropped.
+
+    Each finding cites one file and one line; every listed evidence id counts.
+    Citation validity (evals.md) is valid / checked over all three.
+    """
+
+    findings: int = 0
+    files_checked: int = 0
+    files_valid: int = 0
+    lines_checked: int = 0
+    lines_valid: int = 0
+    evidence_checked: int = 0
+    evidence_valid: int = 0
+
+
 class ReviewState(BaseModel):
     diff: str
     index_id: str  # `<repo name>/<chunker>`, the index under indexes/
@@ -88,7 +114,12 @@ class ReviewState(BaseModel):
     attempts: int = 0  # retrieval rounds run; CR-19's loop reads it
     sufficient: bool | None = None  # set by grade_context (CR-19)
     findings: list[Finding] = Field(default_factory=list)
-    dropped_findings: list[Finding] = Field(default_factory=list)  # CR-20
+    dropped_findings: list[DroppedFinding] = Field(default_factory=list)
+    citations: CitationCounts = Field(default_factory=CitationCounts)
+    # analyze's first output failed validation (counted even if repaired)
+    schema_fail: bool = False
+    repaired: bool = False  # the one repair attempt produced valid output
+    fallback: bool = False  # repair also failed; analyze returned no findings
     errors: list[str] = Field(default_factory=list)
     usage: list[NodeUsage] = Field(default_factory=list)  # one entry per node run
     report: str = ""  # set by render

@@ -20,9 +20,11 @@ from changesrequested.agent.nodes import (
     build_queries,
     estimate_tokens,
     retrieve,
+    verify,
 )
-from changesrequested.agent.prompts import analyze_prompt
-from changesrequested.agent.state import ReviewState
+from changesrequested.agent.prompts import analyze_prompt, repair_prompt
+from changesrequested.agent.schemas import Finding
+from changesrequested.agent.state import CitationCounts, ReviewState
 from changesrequested.cli import app
 from changesrequested.config import MockModel, Settings
 from changesrequested.evals.cases import load_seeded_bugs
@@ -316,8 +318,11 @@ def test_graph_runs_end_to_end_and_catches_the_seeded_bug(index_root: Path) -> N
         "build_queries",
         "retrieve",
         "analyze",
+        "verify",
         "render",
     ]
+    assert state.dropped_findings == []
+    assert (state.schema_fail, state.repaired, state.fallback) == (False, False, False)
     analyze_usage = state.usage[3]
     assert analyze_usage.tokens_in > 0 and analyze_usage.tokens_out > 0
     assert state.report.startswith("# Review\n")
@@ -349,20 +354,161 @@ def test_clean_diff_gives_no_findings(index_root: Path) -> None:
     assert "No findings." in state.report
 
 
-def test_schema_failure_is_recorded_and_the_graph_finishes(
+def test_failed_repair_sets_fallback_and_the_graph_finishes(
     index_root: Path, tmp_path: Path
 ) -> None:
     responses = tmp_path / "bad.json"
-    responses.write_text(json.dumps({"Analysis": ["not json"]}))
+    responses.write_text(json.dumps({"Analysis": ["not json"]}))  # every call
     ctx, index_id = context(index_root, responses=responses)
     bug_diff, _ = smoke_diffs()
 
     state = run_review(ctx, bug_diff, index_id)
 
     assert state.findings == []
+    assert (state.schema_fail, state.repaired, state.fallback) == (True, False, True)
+    assert len(state.errors) == 2
+    assert state.errors[0].startswith("analyze: schema failure:")
+    assert state.errors[1].startswith("analyze: repair failed:")
+    nodes = [u.node for u in state.usage]
+    assert nodes.count("analyze") == 1 and nodes.count("analyze_repair") == 1
+    assert "## Errors" in state.report
+    assert "(fallback)" in state.report
+
+
+def test_one_repair_attempt_shows_the_error_and_can_succeed(
+    index_root: Path, tmp_path: Path
+) -> None:
+    canned = json.loads(RESPONSES.read_text())["Analysis"][0]["responses"][0]
+    responses = tmp_path / "repair.json"
+    responses.write_text(
+        json.dumps(
+            {
+                "Analysis": [
+                    # only the repair prompt contains both of these
+                    {"if_prompt_contains": "failed validation", "responses": [canned]},
+                    {"responses": ['{"findings": "oops"}']},
+                ]
+            }
+        )
+    )
+    ctx, index_id = context(index_root, responses=responses)
+    bug_diff, _ = smoke_diffs()
+
+    state = run_review(ctx, bug_diff, index_id)
+
+    assert (state.schema_fail, state.repaired, state.fallback) == (True, True, False)
+    [finding] = state.findings
+    assert (finding.file, finding.line) == (INVOICES, 25)
+    assert [u.node for u in state.usage][3:5] == ["analyze", "analyze_repair"]
     assert len(state.errors) == 1
     assert state.errors[0].startswith("analyze: schema failure:")
-    assert "## Errors" in state.report
+    assert "was repaired" in state.report
+
+
+def test_repair_prompt_has_request_output_and_error() -> None:
+    prompt = repair_prompt("REQUEST", '{"findings": "oops"}', "findings: not a list")
+
+    assert prompt.startswith("REQUEST\n")
+    assert '{"findings": "oops"}' in prompt
+    assert "findings: not a list" in prompt
+    assert "corrected JSON only" in prompt
+
+
+# verify (receipts)
+
+
+def fake_finding(**changes: Any) -> Finding:
+    base = {
+        "file": INVOICES,
+        "line": 25,
+        "severity": "high",
+        "claim": "c",
+        "evidence_chunk_ids": [2],
+        "suggested_test": "t",
+    }
+    return Finding.model_validate({**base, **changes})
+
+
+def verified(index_root: Path, findings: list[Finding]) -> dict[str, Any]:
+    ctx, _ = context(index_root)
+    bug_diff, _ = smoke_diffs()
+    state = parsed_state(bug_diff)
+    state = state.model_copy(update=build_queries(state, ctx))
+    state = state.model_copy(update=retrieve(state, ctx))
+    return verify(state.model_copy(update={"findings": findings}), ctx)
+
+
+def test_fake_citations_are_dropped_with_reasons(
+    index_root: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    valid = fake_finding()
+    fakes = [
+        fake_finding(evidence_chunk_ids=[2, 999]),  # invented evidence id
+        fake_finding(file="ledger/nowhere.py"),  # not in the diff or context
+        fake_finding(line=500),  # outside every hunk and chunk range
+    ]
+
+    with caplog.at_level("WARNING"):
+        update = verified(index_root, [valid, *fakes])
+
+    assert update["findings"] == [valid]
+    assert [(d.finding, d.reasons) for d in update["dropped_findings"]] == [
+        (fakes[0], ["bad_evidence"]),
+        (fakes[1], ["bad_file", "bad_line"]),
+        (fakes[2], ["bad_line"]),
+    ]
+    assert caplog.text.count("verify: dropped") == 3
+
+
+def test_citation_counts_are_taken_before_dropping(index_root: Path) -> None:
+    findings = [
+        fake_finding(evidence_chunk_ids=[2, 10]),
+        fake_finding(file="ledger/nowhere.py", evidence_chunk_ids=[999]),
+        fake_finding(evidence_chunk_ids=[]),  # diff alone: valid, nothing to check
+    ]
+
+    counts = verified(index_root, findings)["citations"]
+
+    assert counts == CitationCounts(
+        findings=3,
+        files_checked=3,
+        files_valid=2,
+        lines_checked=3,
+        lines_valid=2,
+        evidence_checked=3,
+        evidence_valid=2,
+    )
+
+
+def test_line_in_a_retrieved_chunk_of_another_file_is_valid(index_root: Path) -> None:
+    # chunk 2 is ledger/fees.py lines 10-18; fees.py is not in the diff
+    finding = fake_finding(file="ledger/fees.py", line=12)
+
+    update = verified(index_root, [finding])
+
+    assert update["findings"] == [finding]
+
+
+def test_dropped_finding_is_in_the_receipts_section(
+    index_root: Path, tmp_path: Path
+) -> None:
+    canned = json.loads(RESPONSES.read_text())["Analysis"][0]["responses"][0]
+    fake = {**canned["findings"][0], "file": "ledger/ghost.py", "line": 3}
+    responses = tmp_path / "fake.json"
+    responses.write_text(
+        json.dumps({"Analysis": [{"findings": [*canned["findings"], fake]}]})
+    )
+    ctx, index_id = context(index_root, responses=responses)
+    bug_diff, _ = smoke_diffs()
+
+    state = run_review(ctx, bug_diff, index_id)
+
+    assert [f.file for f in state.findings] == [INVOICES]
+    [dropped] = state.dropped_findings
+    assert dropped.reasons == ["bad_file", "bad_line"]
+    assert "## Receipts (1 dropped)" in state.report
+    assert "- Dropped ledger/ghost.py:3 (high; bad_file, bad_line)" in state.report
+    assert "files 1/2, lines 1/2, evidence ids 4/4" in state.report
 
 
 def test_json_report(index_root: Path) -> None:
@@ -374,8 +520,15 @@ def test_json_report(index_root: Path) -> None:
     assert report["index_id"] == "smoke_repo/ast"
     assert report["findings"][0]["evidence_chunk_ids"] == [2, 10]
     assert all("text" not in c for c in report["context"])
+    assert report["dropped_findings"] == []
+    assert report["citations"]["evidence_valid"] == 2
+    assert (report["schema_fail"], report["repaired"], report["fallback"]) == (
+        False,
+        False,
+        False,
+    )
     # render cannot time itself into its own report
-    assert [u["node"] for u in report["usage"]][-1] == "analyze"
+    assert [u["node"] for u in report["usage"]][-1] == "verify"
 
 
 def test_graph_has_the_skeleton_nodes(index_root: Path) -> None:
@@ -383,7 +536,14 @@ def test_graph_has_the_skeleton_nodes(index_root: Path) -> None:
 
     nodes = set(build_graph(ctx).get_graph().nodes)
 
-    assert {"parse_diff", "build_queries", "retrieve", "analyze", "render"} <= nodes
+    assert {
+        "parse_diff",
+        "build_queries",
+        "retrieve",
+        "analyze",
+        "verify",
+        "render",
+    } <= nodes
 
 
 def test_missing_index_raises(tmp_path: Path) -> None:
