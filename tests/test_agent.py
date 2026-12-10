@@ -925,3 +925,13 @@ def test_cli_without_trace_flag_writes_no_trace(
 
     assert result.exit_code == 0, result.output
     assert not [p for p in tmp_path.rglob("*.jsonl") if "indexes" not in p.parts]
+
+
+def test_rerank_setting_selects_the_reranking_retriever(index_root: Path) -> None:
+    from changesrequested.retrieval.rerank import RerankRetriever
+
+    settings = Settings(
+        retriever="hybrid", rerank=True, rerank_model="fake/reranker"
+    )
+    ctx, _ = context(index_root, settings=settings)
+    assert isinstance(ctx.retriever, RerankRetriever)

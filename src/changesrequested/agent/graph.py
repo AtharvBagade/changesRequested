@@ -23,7 +23,7 @@ from changesrequested.indexing.build import INDEX_ROOT, index_dir
 from changesrequested.indexing.embed import embed
 from changesrequested.indexing.store import CHUNKS_FILE, read_store
 from changesrequested.models.base import ModelAdapter
-from changesrequested.retrieval.factory import make_retriever
+from changesrequested.retrieval.factory import make_retriever, retriever_name
 from changesrequested.retrieval.vector import EmbedFn
 
 NODES = {
@@ -86,7 +86,9 @@ def load_context(
             f"run `chreq index {repo} --chunker {chunker}` first"
         )
     chunks, vectors = read_store(directory)
-    retriever = make_retriever(settings.retriever, chunks, vectors, settings, embed_fn)
+    retriever = make_retriever(
+        retriever_name(settings), chunks, vectors, settings, embed_fn
+    )
     ctx = ReviewContext(
         repo=repo,
         settings=settings,

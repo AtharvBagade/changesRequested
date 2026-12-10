@@ -33,6 +33,7 @@ from changesrequested.evals.study_a import (
 from changesrequested.indexing.build import INDEX_ROOT
 from changesrequested.models.cache import DEFAULT_CACHE_DIR
 from changesrequested.models.factory import make_adapter
+from changesrequested.retrieval.factory import retriever_name
 
 # A finding within this many lines of a bug's range, in the same file, catches it.
 CATCH_TOLERANCE = 3
@@ -204,7 +205,7 @@ def run_model(
     )
     shared = {
         "study": "B",
-        "config": f"{chunker}-{settings.retriever}",
+        "config": f"{chunker}-{retriever_name(settings)}",
         "model": entry.model,
         "model_name": entry.name,
         "provider": entry.provider,
