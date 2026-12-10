@@ -15,7 +15,7 @@ Each ticket links the spec section it implements. Read that before writing code.
 | `docs/spec/retrieval.md` | Chunkers, retrievers, Study A |
 | `docs/spec/agent.md` | Model adapters, LangGraph nodes, verifier |
 | `docs/spec/evals.md` | Study B, metrics, results format, eval rules |
-| `docs/spec/launch.md` | README order, repo settings, profile |
+| `docs/spec/launch.md` | README order, repo settings |
 
 ## Commands
 
