@@ -36,3 +36,6 @@ indexes/
 
 # Model response cache (CR-15)
 .chreq-cache/
+
+# Claude Code agent worktrees
+.claude/worktrees/
