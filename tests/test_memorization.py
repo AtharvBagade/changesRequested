@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 import pytest
 import yaml
+from click import unstyle
 from typer.testing import CliRunner
 
 from changesrequested.agent.graph import load_context, run_review
@@ -275,7 +276,8 @@ def test_cli_probe_requires_an_out_path(tmp_path: Path) -> None:
     result = runner.invoke(app, ["probe", "memorization", "--samples", str(samples)])
 
     assert result.exit_code == 2
-    assert "--out" in result.output
+    # On GitHub Actions, Rich colors the error box, splitting "--out" with ANSI codes.
+    assert "--out" in unstyle(result.output)
 
 
 # No-retrieval mode
