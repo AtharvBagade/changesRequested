@@ -7,6 +7,10 @@ Study A isolates retrieval. It needs no generation model, so it is cheap, fast a
 - SQLite holds chunk text and metadata: file, symbol, line range.
 - A numpy file holds the vectors, searched by cosine similarity.
 - One small local embedding model is fixed in config for every experiment.
+- `chreq index <repo> --chunker <name>` writes the index to `indexes/<repo name>/<chunker>/` (`chunks.sqlite` and `vectors.npy`), relative to the working directory, and replaces any index already there. `indexes/` is gitignored.
+- Readers locate an index with `index_dir(repo_name, chunker)` from `changesrequested.indexing.build` and load it with `read_store`.
+- Only `*.py` files are indexed. Hidden directories, `venv`, `env`, `site-packages`, `node_modules` and `__pycache__` are skipped.
+- A chunker is a function `(path, text, settings) -> list[Chunk]`: `path` is the repo-relative POSIX path, line ranges are 1-based and inclusive, and chunks come in file order. Chunkers are registered by name in `CHUNKERS` in `changesrequested.indexing.chunkers`. Naive chunks have `symbol = None`, and an empty or blank file has no chunks.
 
 ## Chunkers
 
