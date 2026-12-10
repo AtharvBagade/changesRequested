@@ -8,9 +8,10 @@ inclusive line ranges.
 from collections.abc import Callable
 
 from changesrequested.config import Settings
+from changesrequested.indexing.chunkers.ast_python import chunk_ast
 from changesrequested.indexing.chunkers.naive import chunk_naive
 from changesrequested.indexing.store import Chunk
 
 Chunker = Callable[[str, str, Settings], list[Chunk]]
 
-CHUNKERS: dict[str, Chunker] = {"naive": chunk_naive}
+CHUNKERS: dict[str, Chunker] = {"naive": chunk_naive, "ast": chunk_ast}

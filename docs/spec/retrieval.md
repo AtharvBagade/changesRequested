@@ -16,7 +16,7 @@ Study A isolates retrieval. It needs no generation model, so it is cheap, fast a
 
 **Naive (baseline):** fixed windows of 60 lines with 10 lines of overlap.
 
-**AST chunker** (Python stdlib `ast`):
+**AST chunker** (Python stdlib `ast`), registered as `ast`: `chunk_ast` in `changesrequested.indexing.chunkers.ast_python`.
 
 - One chunk per function, method and class. For a class, the chunk is its header, docstring and method signatures, and each method is its own chunk.
 - A module-level chunk holds the docstring and imports.
@@ -24,6 +24,15 @@ Study A isolates retrieval. It needs no generation model, so it is cheap, fast a
 - Oversized functions are split on blank lines, with the same header repeated.
 - Test linking heuristic: a symbol `foo` in `pkg/a.py` links to tests in `tests/test_a.py` that mention `foo`. The agent uses this to pull related tests.
 - Files that fail to parse fall back to the naive chunker.
+
+Contract details:
+
+- Symbols are qualified by their enclosing classes: `now`, `TokenCache`, `TokenCache.refresh`, `TokenCache.Error`. Only defs directly in a module or class body get chunks; nested functions stay in their parent's chunk. Module chunks use the symbol `<module>`. Naive chunks, including fallback chunks, have `symbol = None`, so an AST index's fallback files are the ones whose chunks have no symbol.
+- The header is one line: `# file: pkg/auth.py | symbol: TokenCache.refresh | lines 88-131`. Its range is the symbol's whole span, decorators included.
+- `start_line` and `end_line` cover the lines whose text is in the chunk verbatim, decorators included. For a split part that is the part's own range. For a class it is the class header, docstring and class-level statements (attributes); method bodies are excluded, so retrieving the outline is not credited as a hit on a method. The outline shows each method and nested class as its signature followed by `...`.
+- Module chunks: each contiguous run of top-level statements that are not function or class definitions is one `<module>` chunk. The first run normally holds the docstring and imports; later runs hold constants or a `__main__` block, so no top-level code goes unindexed.
+- Oversized means longer than `naive_chunk_lines` (60) source lines, so no verbatim AST chunk is longer than a naive window. A function, method or module run over that is split at blank lines into parts packed up to that size; a stretch with no blank line is cut every `naive_chunk_lines` lines. Class outlines are not split.
+- Test linking is computed at read time, so the index needs no extra column: `linked_tests(chunks, chunk) -> list[Chunk]` in the same module returns the chunks of any file named `test_<stem>.py` (leading underscores dropped from the stem, so `_base.py` links to `test_base.py`) that mention the last part of the symbol as a whole word. Module chunks of the test file are skipped, and `<module>` or naive source chunks link to nothing.
 
 ## Retrievers
 
