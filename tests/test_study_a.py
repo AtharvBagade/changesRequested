@@ -165,6 +165,8 @@ def test_run_config_writes_one_line_per_case(name: str) -> None:
         assert line["embedding_model"] == "fake/model"
         assert line["corpus"] == "eval_repo"
         assert line["corpus_commit"] is None
+        assert line["rerank_model"] is None
+        assert set(line["versions"]) == {"python", *study_a.PINNED_PACKAGES}
         assert line["index_build_s"] >= 0 and line["latency_s"] >= 0
         assert 0 < len(line["retrieved"]) <= K
         assert line["recall_at_8"] == line["relevant_found"] / line["relevant_total"]

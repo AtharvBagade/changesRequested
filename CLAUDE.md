@@ -27,6 +27,7 @@ These are filled in as the tickets land. Update this section in the same PR that
 - Lint: `ruff check .`
 - Check config: `chreq config check`
 - Fetch corpora: `./scripts/fetch_corpora.sh`
+- Render README tables from `results/`: `chreq report` (`--check` exits 1 if the README is out of date)
 - Score a Study A retrieval config: `chreq eval retrieval --config A1` (writes `results/study_a/A1.jsonl`; `--cases`, `--repo`, `--out` override the defaults)
 - Review a diff: `chreq review --diff <file> --repo <path> --model <name>` (needs `chreq index <path> --chunker ast` first; `--format json` for JSON)
 - Index a repo: `chreq index corpora/auxcord-mcp --chunker naive` (writes `indexes/auxcord-mcp/naive/`)
