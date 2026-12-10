@@ -14,6 +14,7 @@ from changesrequested.models.cache import DEFAULT_CACHE_DIR, ResponseCache
 
 ADAPTERS: dict[str, str] = {
     "anthropic": "changesrequested.models.claude:ClaudeAdapter",
+    "google": "changesrequested.models.gemini:GeminiAdapter",
 }
 
 
