@@ -14,8 +14,13 @@ from pathlib import Path
 from typing import Any, Literal
 
 from changesrequested.agent import diff as diff_parser
-from changesrequested.agent.prompts import analyze_prompt, repair_prompt
-from changesrequested.agent.schemas import Analysis
+from changesrequested.agent.prompts import (
+    analyze_prompt,
+    grade_context_prompt,
+    repair_prompt,
+    rewrite_query_prompt,
+)
+from changesrequested.agent.schemas import Analysis, ContextGrade, RewrittenQueries
 from changesrequested.agent.state import (
     ChangedSymbol,
     ContextChunk,
@@ -141,6 +146,61 @@ def retrieve(state: ReviewState, ctx: ReviewContext) -> Update:
         "attempts": state.attempts + 1,
         "usage": _usage(state, "retrieve", started),
     }
+
+
+def grade_context(state: ReviewState, ctx: ReviewContext) -> Update:
+    """Ask the model whether the context is enough and what is missing.
+
+    A schema failure is recorded and leaves `sufficient` as None, which
+    `after_grade` treats like sufficient: the review goes on to `analyze`
+    with the context it has rather than looping on a grade it cannot read.
+    """
+    result = ctx.adapter.generate_structured(
+        grade_context_prompt(state.diff, state.chunks), ContextGrade
+    )
+    update: Update = {"usage": [*state.usage, _model_usage("grade_context", result)]}
+    if result.output is None:
+        update["errors"] = [*state.errors, _schema_error("grade_context", result)]
+        update["sufficient"] = None
+        update["missing"] = []
+    else:
+        update["sufficient"] = result.output.sufficient
+        update["missing"] = result.output.missing
+    return update
+
+
+def after_grade(state: ReviewState, ctx: ReviewContext) -> str:
+    """`analyze` when the context is sufficient (or ungraded) or attempts hit
+    the cap, else `rewrite_query`."""
+    if state.sufficient is False and state.attempts < ctx.settings.max_attempts:
+        return "rewrite_query"
+    return "analyze"
+
+
+def rewrite_query(state: ReviewState, ctx: ReviewContext) -> Update:
+    """Turn the missing-information list into queries for the next retrieval.
+
+    New queries are appended to the old ones (identical texts kept once), so
+    the report lists every query run. Rerunning an old query adds nothing:
+    retrieval is deterministic and its hits are already in the context or did
+    not fit the budget. A schema failure is recorded and adds no queries.
+    """
+    result = ctx.adapter.generate_structured(
+        rewrite_query_prompt(state.diff, state.missing), RewrittenQueries
+    )
+    update: Update = {"usage": [*state.usage, _model_usage("rewrite_query", result)]}
+    if result.output is None:
+        update["errors"] = [*state.errors, _schema_error("rewrite_query", result)]
+        return update
+    queries = list(state.queries)
+    seen = {q.text for q in queries}
+    source = f"rewrite_query:{state.attempts}"
+    for text in result.output.queries:
+        if text.strip() and text not in seen:
+            seen.add(text)
+            queries.append(Query(text=text, source=source))
+    update["queries"] = queries
+    return update
 
 
 def analyze(state: ReviewState, ctx: ReviewContext) -> Update:
@@ -304,7 +364,7 @@ def _evidence(ids: list[int], by_id: dict[int, ContextChunk]) -> str:
     return ", ".join(parts)
 
 
-def _model_usage(node: str, result: StructuredResult[Analysis]) -> NodeUsage:
+def _model_usage(node: str, result: StructuredResult[Any]) -> NodeUsage:
     return NodeUsage(
         node=node,
         tokens_in=result.usage.tokens_in,
@@ -312,6 +372,11 @@ def _model_usage(node: str, result: StructuredResult[Analysis]) -> NodeUsage:
         latency_s=result.latency_s,
         cached=result.cached,
     )
+
+
+def _schema_error(node: str, result: StructuredResult[Any]) -> str:
+    error = result.failure.error if result.failure else "no output"
+    return f"{node}: schema failure: {error}"
 
 
 def _usage(state: ReviewState, node: str, started: float) -> list[NodeUsage]:

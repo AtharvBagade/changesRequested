@@ -1,8 +1,7 @@
 """Structured outputs a model returns. The mock keys its answers by class name.
 
-`Analysis` is the `analyze` node's output. `ContextGrade` and
-`RewrittenQueries` (CR-19) are not defined yet; the smoke fixture's canned
-answers for them assume `{"sufficient", "missing"}` and `{"queries"}`.
+`ContextGrade` is `grade_context`'s output, `RewrittenQueries` is
+`rewrite_query`'s and `Analysis` is `analyze`'s.
 """
 
 from typing import Literal
@@ -29,3 +28,22 @@ class Analysis(BaseModel):
     """The `analyze` node's answer: every finding, or none for a clean diff."""
 
     findings: list[Finding]
+
+
+class ContextGrade(BaseModel):
+    """The `grade_context` node's answer: is the context enough to review?"""
+
+    sufficient: bool = Field(
+        description="True if the context is enough to judge whether the change is correct"
+    )
+    missing: list[str] = Field(
+        description="What the context lacks, one item each; empty when sufficient"
+    )
+
+
+class RewrittenQueries(BaseModel):
+    """The `rewrite_query` node's answer: search queries for what is missing."""
+
+    queries: list[str] = Field(
+        description="Code search queries, one per missing item, for the next retrieval"
+    )

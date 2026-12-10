@@ -1,10 +1,12 @@
 """The review graph and how to run it.
 
-    parse_diff -> build_queries -> retrieve -> analyze -> verify -> render
+    parse_diff -> build_queries -> retrieve -> grade_context -> analyze
+                                   ^              |                |
+                                   +-- rewrite_query <-+           v
+                       (insufficient, under cap)          verify -> render
 
-Each edge is one `add_edge` call below, so later nodes slot in by replacing
-an edge: CR-19 replaces `retrieve -> analyze` with `retrieve -> grade_context`
-plus a conditional edge (to `analyze`, or to `rewrite_query -> retrieve`).
+Each edge is one `add_edge` call below (the grading branch is one
+`add_conditional_edges`).
 """
 
 from functools import partial
@@ -27,6 +29,8 @@ NODES = {
     "parse_diff": nodes.parse_diff,
     "build_queries": nodes.build_queries,
     "retrieve": nodes.retrieve,
+    "grade_context": nodes.grade_context,
+    "rewrite_query": nodes.rewrite_query,
     "analyze": nodes.analyze,
     "verify": nodes.verify,
     "render": nodes.render,
@@ -44,7 +48,13 @@ def build_graph(ctx: ReviewContext):
     graph.add_edge(START, "parse_diff")
     graph.add_edge("parse_diff", "build_queries")
     graph.add_edge("build_queries", "retrieve")
-    graph.add_edge("retrieve", "analyze")  # CR-19: grade_context goes here
+    graph.add_edge("retrieve", "grade_context")
+    graph.add_conditional_edges(
+        "grade_context",
+        partial(nodes.after_grade, ctx=ctx),
+        ["analyze", "rewrite_query"],
+    )
+    graph.add_edge("rewrite_query", "retrieve")
     graph.add_edge("analyze", "verify")
     graph.add_edge("verify", "render")
     graph.add_edge("render", END)
