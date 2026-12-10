@@ -15,6 +15,7 @@ dependencies = [
     "numpy>=2",
     "sentence-transformers>=3",
     "anthropic>=2.19",
+    "openai>=1.40",
     "pytest>=8",
     "ruff>=0.5",
 ]

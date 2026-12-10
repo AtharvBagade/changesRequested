@@ -198,9 +198,10 @@ def test_factory_can_disable_cache() -> None:
 
 
 def test_factory_rejects_provider_without_adapter() -> None:
-    entry = LocalModel(
-        name="local-main", provider="ollama", model="local-x", endpoint="http://x/v1"
+    # Every real provider has an adapter, so build an entry that skips validation.
+    entry = LocalModel.model_construct(
+        name="local-x", provider="nope", model="local-x", endpoint="http://x/v1"
     )
 
-    with pytest.raises(UnsupportedProviderError, match="ollama"):
+    with pytest.raises(UnsupportedProviderError, match="nope"):
         make_adapter(entry)

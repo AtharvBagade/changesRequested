@@ -46,4 +46,6 @@ Every model ran once. The two candidates then ran 3 more times each, and their r
 ## Watch in later tickets
 
 - **Context size.** The Study B prompt is a 6,000-token context budget plus the diff and instructions, so it may need `num_ctx` above 8,192. More context means a larger KV cache, and `qwen3-coder:30b` has only 8 to 12% headroom at 8,192. CR-17 must set `num_ctx` explicitly (Ollama's default can silently truncate) and re-check memory at the real prompt size.
+  - **CR-17 finding:** the adapter talks to Ollama's OpenAI-compatible API (`/v1`), which ignores `num_ctx`, including `options.num_ctx` sent in the request body. With Ollama 0.40.21 and no server setting, `/api/ps` showed `qwen3-coder:30b` loaded with `context_length` 4,096, so a 6,000-token prompt would be silently truncated. The context window must be set on the server: start Ollama with `OLLAMA_CONTEXT_LENGTH` (for example 16384) before Study B, then re-check memory and that `/api/ps` reports the new `context_length`. Not yet done on the project machine.
+- **Quantization.** The OpenAI-compatible API does not report it. Ollama's native `/api/show` (and `/api/ps`) gives it as `details.quantization_level` (`Q4_K_M` for `qwen3-coder:30b`). The results writer can read it from there.
 - **Swap.** If a run grows swap, timings stop being comparable. Switch to the fallback and record why here.
