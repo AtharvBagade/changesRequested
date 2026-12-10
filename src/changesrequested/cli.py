@@ -9,7 +9,9 @@ import typer
 from dotenv import load_dotenv
 
 from changesrequested.config import (
+    AnyModel,
     CloudModel,
+    Config,
     ConfigError,
     LocalModel,
     endpoint_reachable,
@@ -38,6 +40,8 @@ data_app = typer.Typer(help="Check labeled eval data.", no_args_is_help=True)
 app.add_typer(data_app, name="data")
 eval_app = typer.Typer(help="Run the retrieval or review evals.", no_args_is_help=True)
 app.add_typer(eval_app, name="eval")
+probe_app = typer.Typer(help="Probe models for memorized corpus code.", no_args_is_help=True)
+app.add_typer(probe_app, name="probe")
 
 
 @app.callback()
@@ -97,6 +101,13 @@ def review(
         Path | None,
         typer.Option(dir_okay=False, help="Write a per-node JSONL trace here."),
     ] = None,
+    no_retrieval: Annotated[
+        bool,
+        typer.Option(
+            "--no-retrieval",
+            help="Review on an empty context: no retrieval, no grading, no index.",
+        ),
+    ] = False,
 ) -> None:
     """Review a diff against an indexed repo and print the report."""
     # Imported here so other commands start without loading LangGraph.
@@ -115,7 +126,12 @@ def review(
         config = read_config()
         adapter = make_adapter(config.get_model(model))
         ctx, index_id = load_context(
-            repo, chunker, config.settings, adapter, output_format
+            repo,
+            chunker,
+            config.settings,
+            adapter,
+            output_format,
+            retrieval=not no_retrieval,
         )
     except (ConfigError, IndexNotFoundError) as exc:
         typer.echo(f"error: {exc}", err=True)
@@ -179,9 +195,17 @@ def eval_review(
         Path | None,
         typer.Option(
             help="Results file for every model "
-            "[default: results/study_b/<model name>.jsonl, one per model]."
+            "[default: results/study_b/<model name>.jsonl, one per model; "
+            "results/study_b_no_retrieval/ with --no-retrieval]."
         ),
     ] = None,
+    no_retrieval: Annotated[
+        bool,
+        typer.Option(
+            "--no-retrieval",
+            help="Review on an empty context: no retrieval, no grading, no index.",
+        ),
+    ] = False,
 ) -> None:
     """Review every seeded bug and clean diff, score it, and write results JSONL."""
     # Imported here so other commands start without loading LangGraph.
@@ -196,16 +220,7 @@ def eval_review(
         raise typer.Exit(code=2)
     try:
         config = read_config()
-        if model is not None:
-            entries = [config.get_model(model)]
-        else:
-            entries = config.available_models()
-            for entry in config.models:
-                reason = entry.unavailable_reason()
-                if reason is not None:
-                    typer.echo(f"skipped {entry.name}: {reason}")
-            if not entries:
-                raise ConfigError("no available models")
+        entries = _select_models(config, model)
         bugs = load_seeded_bugs(manifest)
     except (ConfigError, EvalDataError) as exc:
         typer.echo(f"error: {exc}", err=True)
@@ -214,20 +229,82 @@ def eval_review(
     for entry in entries:
         try:
             lines = study_b.run_model(
-                entry, bugs, repo, chunker, config.settings, runs
+                entry,
+                bugs,
+                repo,
+                chunker,
+                config.settings,
+                runs,
+                retrieval=not no_retrieval,
             )
         except (EditError, IndexNotFoundError, ValueError) as exc:
             typer.echo(f"error: {entry.name}: {exc}", err=True)
             raise typer.Exit(code=1) from None
         typer.echo(study_b.summarize(lines))
         if out is None:
-            path = study_b.default_out(entry.name, config.settings)
+            path = study_b.default_out(
+                entry.name, config.settings, retrieval=not no_retrieval
+            )
             study_b.write_results(lines, path)
             typer.echo(f"wrote {len(lines)} lines to {path}")
         every += lines
     if out is not None:
         study_b.write_results(every, out)
         typer.echo(f"wrote {len(every)} lines to {out}")
+
+
+def _select_models(config: Config, model: str | None) -> list[AnyModel]:
+    """The named entry, or every available one (printing each one skipped)."""
+    if model is not None:
+        return [config.get_model(model)]
+    entries = config.available_models()
+    for entry in config.models:
+        reason = entry.unavailable_reason()
+        if reason is not None:
+            typer.echo(f"skipped {entry.name}: {reason}")
+    if not entries:
+        raise ConfigError("no available models")
+    return entries
+
+
+@probe_app.command("memorization")
+def probe_memorization(
+    samples: Annotated[
+        Path,
+        typer.Option(help="Sampled functions JSONL: corpus, file and symbol."),
+    ],
+    out: Annotated[
+        Path, typer.Option(dir_okay=False, help="Results JSONL file (replaced).")
+    ],
+    model: Annotated[
+        str | None,
+        typer.Option(help="Model name from config.yaml [default: every available]."),
+    ] = None,
+    corpora: Annotated[
+        Path, typer.Option(help="Directory holding each corpus checkout by name.")
+    ] = Path("corpora"),
+) -> None:
+    """Completion probe: score how much of each sampled function a model
+    reproduces from its first half."""
+    from changesrequested.evals import memorization
+
+    try:
+        config = read_config()
+        entries = _select_models(config, model)
+        loaded = memorization.load_samples(samples)
+    except (ConfigError, EvalDataError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from None
+    every: list[dict] = []
+    for entry in entries:
+        try:
+            every += memorization.run_probe(entry, loaded, corpora)
+        except (memorization.ProbeError, ValueError) as exc:
+            typer.echo(f"error: {entry.name}: {exc}", err=True)
+            raise typer.Exit(code=1) from None
+    memorization.write_results(every, out)
+    typer.echo(memorization.summarize(every))
+    typer.echo(f"wrote {len(every)} lines to {out}")
 
 
 @app.command()

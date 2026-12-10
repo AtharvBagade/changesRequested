@@ -6,7 +6,9 @@
                        (insufficient, under cap)          verify -> render
 
 Each edge is one `add_edge` call below (the grading branch is one
-`add_conditional_edges`).
+`add_conditional_edges`). With retrieval off, `retrieve` adds no chunks and
+goes straight to `analyze`, skipping `grade_context` (a second conditional
+edge).
 """
 
 from functools import partial
@@ -52,7 +54,11 @@ def build_graph(ctx: ReviewContext):
     graph.add_edge(START, "parse_diff")
     graph.add_edge("parse_diff", "build_queries")
     graph.add_edge("build_queries", "retrieve")
-    graph.add_edge("retrieve", "grade_context")
+    graph.add_conditional_edges(
+        "retrieve",
+        partial(nodes.after_retrieve, ctx=ctx),
+        ["grade_context", "analyze"],
+    )
     graph.add_conditional_edges(
         "grade_context",
         partial(nodes.after_grade, ctx=ctx),
@@ -73,12 +79,26 @@ def load_context(
     report_format: ReportFormat = "markdown",
     index_root: Path = INDEX_ROOT,
     embed_fn: EmbedFn = embed,
+    retrieval: bool = True,
 ) -> tuple[ReviewContext, str]:
     """The context for reviewing a diff against repo, and its index id.
 
-    Raises IndexNotFoundError rather than building a missing index.
+    Raises IndexNotFoundError rather than building a missing index. With
+    `retrieval` False no index is loaded or needed, the context stays empty
+    and the index id is `<repo name>/none`.
     """
     repo_name = repo.resolve().name
+    if not retrieval:
+        ctx = ReviewContext(
+            repo=repo,
+            settings=settings,
+            index_chunks=[],
+            retriever=None,
+            adapter=adapter,
+            report_format=report_format,
+            retrieval=False,
+        )
+        return ctx, f"{repo_name}/none"
     directory = index_dir(repo_name, chunker, index_root)
     if not (directory / CHUNKS_FILE).is_file():
         raise IndexNotFoundError(
