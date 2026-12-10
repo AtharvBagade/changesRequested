@@ -8,7 +8,9 @@ settings:
   naive_chunk_overlap: 10
   results_dir: results
   # Fixed for every study (CR-05). Do not change it between runs of a study.
-  embedding_model: sentence-transformers/all-MiniLM-L6-v2
+  # Switched from all-MiniLM-L6-v2 before any study ran: MiniLM reads only 256
+  # tokens, which cut off most 60-line naive chunks. This model reads 8,192.
+  embedding_model: Alibaba-NLP/gte-modernbert-base
 
 models:
   - name: claude-main
