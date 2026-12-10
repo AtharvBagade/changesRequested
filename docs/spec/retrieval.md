@@ -51,6 +51,9 @@ Contract (`changesrequested.retrieval`):
 - `k = 0`, a blank query or an empty index returns `[]`. A negative `k` raises `ValueError`.
 - BM25 (`bm25.BM25Retriever`) is `rank_bm25`'s `BM25Okapi` with default parameters. Text and query are tokenized the same way: each `[A-Za-z0-9_]+` word, lowercased, followed by its snake_case and CamelCase parts when it has more than one (`lookupUser` gives `lookupuser`, `lookup`, `user`). It returns only chunks scoring above zero, so it can return fewer than `k`.
 - Vector (`vector.VectorRetriever`) embeds the query with `embed` and scores every chunk by cosine similarity. Stored and query vectors are normalized at search time. It returns `min(k, number of chunks)` results.
+- Hybrid (`hybrid.HybridRetriever(lexical, dense)`) fuses a BM25 and a vector retriever built from the same index by reciprocal rank fusion: a chunk's score is the sum over the two rankings of `1 / (60 + rank)`, rank 1-based, fused by `chunk_id`. A chunk missing from one ranking gets nothing from it. Each retriever is asked for `max(k, 50)` results before fusing, so a chunk ranked just below `k` in both lists can still win. Ties break on the lower chunk id.
+- `factory.make_retriever(name, chunks, vectors, settings, embed_fn=embed)` builds `bm25`, `vector` or `hybrid` and raises `ValueError` for any other name. `settings.retriever` (default `hybrid`) names the retriever a review uses; Study A passes its config's name directly.
+- `embed` loads each embedding model once per process and reuses it.
 
 ## Configs
 

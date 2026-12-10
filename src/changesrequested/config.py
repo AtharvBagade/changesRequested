@@ -19,6 +19,10 @@ DEFAULT_CONFIG_PATH = Path("config.yaml")
 PROVIDER_KEY_ENV = {"anthropic": "ANTHROPIC_API_KEY", "google": "GEMINI_API_KEY"}
 
 
+# Retrievers `make_retriever` can build, chosen by settings.retriever.
+RetrieverName = Literal["bm25", "vector", "hybrid"]
+
+
 class ConfigError(Exception):
     """config.yaml is missing, malformed, or has no usable model."""
 
@@ -42,6 +46,8 @@ class Settings(BaseModel):
     # One sentence-transformers model for every study. No default, so the id
     # lives only in config.yaml.
     embedding_model: str | None = None
+    # Which retriever finds context for a review: bm25, vector or hybrid (RRF).
+    retriever: RetrieverName = "hybrid"
 
 
 class CloudModel(BaseModel):

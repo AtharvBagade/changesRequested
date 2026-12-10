@@ -11,6 +11,7 @@ settings:
   # Switched from all-MiniLM-L6-v2 before any study ran: MiniLM reads only 256
   # tokens, which cut off most 60-line naive chunks. This model reads 8,192.
   embedding_model: Alibaba-NLP/gte-modernbert-base
+  retriever: hybrid  # bm25 | vector | hybrid (RRF of bm25 and vector)
 
 models:
   - name: claude-main
