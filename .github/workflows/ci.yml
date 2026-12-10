@@ -18,3 +18,7 @@ jobs:
       - run: pip install -e .
       - run: ruff check .
       - run: pytest
+      # Index, review and score 2 cases on the mock model. No secrets: it needs
+      # no API keys and opens no network connection.
+      - name: Smoke eval (mock model)
+        run: pytest -m smoke -v

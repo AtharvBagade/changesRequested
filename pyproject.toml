@@ -43,4 +43,7 @@ testpaths = ["tests"]
 # Manual tests call real model APIs and cost money. Deselected by default; run
 # them with `pytest -m manual`.
 addopts = "-m 'not manual'"
-markers = ["manual: calls a real model API; run explicitly with -m manual"]
+markers = [
+    "manual: calls a real model API; run explicitly with -m manual",
+    "smoke: end-to-end run on the mock model; no network or keys needed",
+]

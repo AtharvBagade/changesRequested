@@ -24,6 +24,7 @@ These are filled in as the tickets land. Update this section in the same PR that
 - Install: `pip install -e .`
 - Test: `pytest`
 - Real-call smoke tests (cost money): `pytest -m manual`
+- Mock-model end-to-end smoke test (no keys, no network): `pytest -m smoke`
 - Lint: `ruff check .`
 - Check config: `chreq config check`
 - Fetch corpora: `./scripts/fetch_corpora.sh`
