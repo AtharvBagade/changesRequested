@@ -1,6 +1,8 @@
 """Command-line entry point for chreq."""
 
+import time
 from pathlib import Path
+from typing import Annotated
 
 import typer
 from dotenv import load_dotenv
@@ -12,6 +14,8 @@ from changesrequested.config import (
     endpoint_reachable,
     read_config,
 )
+from changesrequested.indexing.build import build_index
+from changesrequested.indexing.chunkers import CHUNKERS
 
 app = typer.Typer(
     help="Review a code diff using retrieval over the surrounding repo.",
@@ -34,9 +38,31 @@ def _not_implemented(command: str) -> None:
 
 
 @app.command()
-def index() -> None:
-    """Chunk and embed a target repo."""
-    _not_implemented("index")
+def index(
+    path: Annotated[
+        Path, typer.Argument(exists=True, file_okay=False, help="Repo to index.")
+    ],
+    chunker: Annotated[
+        str, typer.Option(help=f"One of: {', '.join(CHUNKERS)}.")
+    ] = "naive",
+) -> None:
+    """Chunk and embed a target repo into indexes/<repo>/<chunker>/."""
+    if chunker not in CHUNKERS:
+        typer.echo(f"error: unknown chunker '{chunker}'", err=True)
+        raise typer.Exit(code=1)
+    try:
+        settings = read_config().settings
+        started = time.perf_counter()
+        directory, chunks = build_index(path, chunker, settings)
+    except (ConfigError, ValueError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from None
+    files = len({chunk.file for chunk in chunks})
+    seconds = time.perf_counter() - started
+    typer.echo(
+        f"indexed {len(chunks)} chunks from {files} files into {directory} "
+        f"in {seconds:.1f}s"
+    )
 
 
 @app.command()

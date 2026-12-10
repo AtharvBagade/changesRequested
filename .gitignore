@@ -30,3 +30,6 @@ ENV/
 
 # Eval corpora, checked out by scripts/fetch_corpora.sh
 corpora/
+
+# Indexes built by chreq index
+indexes/
