@@ -79,6 +79,7 @@ settings:                        # optional; every field has a default
   naive_chunk_overlap: 10
   results_dir: results
   embedding_model: <sentence-transformers id>  # required to index; fixed for every study
+  retriever: hybrid              # bm25 | vector | hybrid; Study A names it per config
 models:
   - name: claude-main
     provider: anthropic          # anthropic | google | ollama | vllm
