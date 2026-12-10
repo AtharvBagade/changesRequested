@@ -1,6 +1,7 @@
 """Command-line entry point for chreq."""
 
 import time
+import uuid
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -88,6 +89,10 @@ def review(
         Literal["markdown", "json"],
         typer.Option("--format", help="markdown or json."),
     ] = "markdown",
+    trace: Annotated[
+        Path | None,
+        typer.Option(dir_okay=False, help="Write a per-node JSONL trace here."),
+    ] = None,
 ) -> None:
     """Review a diff against an indexed repo and print the report."""
     # Imported here so other commands start without loading LangGraph.
@@ -96,6 +101,7 @@ def review(
         load_context,
         run_review,
     )
+    from changesrequested.agent.trace import Tracer
     from changesrequested.models.factory import make_adapter
 
     if chunker not in CHUNKERS:
@@ -110,6 +116,8 @@ def review(
     except (ConfigError, IndexNotFoundError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from None
+    if trace is not None:
+        ctx.tracer = Tracer(trace, run_id=uuid.uuid4().hex[:12])
     state = run_review(ctx, diff.read_text(encoding="utf-8"), index_id)
     typer.echo(state.report, nl=False)
 
