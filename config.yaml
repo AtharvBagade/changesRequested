@@ -11,7 +11,12 @@ settings:
   # Switched from all-MiniLM-L6-v2 before any study ran: MiniLM reads only 256
   # tokens, which cut off most 60-line naive chunks. This model reads 8,192.
   embedding_model: Alibaba-NLP/gte-modernbert-base
-  retriever: hybrid  # bm25 | vector | hybrid (RRF of bm25 and vector)
+  retriever: hybrid  # bm25 | vector | hybrid (RRF) | hybrid_rerank
+  # Cross-encoder rerank of the hybrid results (config A5). Off by default.
+  rerank: false
+  # Reads 8,192 tokens like the embedder (same ModernBERT family), so a long
+  # chunk is not cut off. Used only when rerank is on or by hybrid_rerank.
+  rerank_model: Alibaba-NLP/gte-reranker-modernbert-base
 
 models:
   - name: claude-main
