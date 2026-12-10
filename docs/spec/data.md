@@ -26,6 +26,13 @@ Each edit replaces the `old` lines starting at `line` with the `new` lines. `old
 
 Relevance is defined by file and line range, never by chunk id. A retrieved chunk is a hit if it overlaps a relevant range. This keeps naive and AST chunkers comparable.
 
+Field rules (enforced by the loaders in `src/changesrequested/evals/cases.py`):
+
+- `split` is `tuning` or `heldout`.
+- `line` and every `lines: [start, end]` range are 1-based, inclusive, and refer to the pinned commit before any edit is applied. File paths are relative to the repo root.
+- `old: []` inserts the `new` lines before `line`; `line` may be one past the last line to append. Edits in one file may be listed in any order but must not overlap or start on the same line.
+- `notes` is optional.
+
 A validator script must check that every relevant range exists at the pinned commit, and that every edit's `old` lines match the pinned commit at `line`.
 
 ## Seeded bugs
@@ -47,6 +54,12 @@ Rules:
 - The 5 clean diffs are real, harmless changes. They exist to measure false alarms.
 - Every bug and clean diff is stored as `edits`, in the same format as retrieval cases, and its patch is rebuilt at the pinned commit. A validator checks that every edit's `old` lines match.
 - The `description` field is ground truth and is never placed in a prompt.
+- A clean diff sets `"bug_type": null` and `"location": null`, with `needs_context: false` and an empty `context_symbols`. Its `description` says why the change is harmless. Every field is written out explicitly, including the nulls.
+- A bug's `location` follows the same line rules as a retrieval case's `relevant` range.
+
+## Validation
+
+`chreq data validate --repo <checkout> --cases <file>` (or `--bugs <file>`) checks a file against a checkout. It parses every record, then checks that each relevant range or bug location exists, that every edit's `old` lines match the checkout at `line`, and that the unified diff rebuilt from the edits passes `git apply --check --unidiff-zero`. It prints one line per failure, prefixed with the case id, and exits non-zero if there is any failure. Labeled data must pass it before it is committed.
 
 ## Labeling
 

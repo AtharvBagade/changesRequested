@@ -32,7 +32,7 @@ changesrequested/
 ├── .env.example
 ├── .github/workflows/ci.yml
 ├── src/changesrequested/
-│   ├── cli.py                 # chreq index | review | eval | report | config check
+│   ├── cli.py                 # chreq index | review | eval | report | config check | data validate
 │   ├── config.py              # loads config.yaml: typed settings and model entries
 │   ├── indexing/
 │   │   ├── chunkers/ naive.py, ast_python.py
@@ -41,7 +41,7 @@ changesrequested/
 │   ├── retrieval/ bm25.py, vector.py, hybrid.py (RRF), rerank.py
 │   ├── models/ base.py (protocol), claude.py, gemini.py, local.py
 │   ├── agent/ state.py, nodes.py, graph.py, prompts.py, verifier.py
-│   └── evals/ retrieval_eval.py, review_eval.py, matching.py, report.py
+│   └── evals/ cases.py, edits.py, validate.py, retrieval_eval.py, review_eval.py, matching.py, report.py
 ├── config.yaml                # settings and models; see below
 ├── evals/                     # labeled data (committed)
 │   ├── retrieval_cases.jsonl
