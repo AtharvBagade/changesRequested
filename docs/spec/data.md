@@ -53,6 +53,7 @@ Rules:
 - Cover a spread of `bug_type` values: off-by-one, missing null check, wrong condition, broken contract with a caller, resource leak.
 - The 5 clean diffs are real, harmless changes. They exist to measure false alarms.
 - Every bug and clean diff is stored as `edits`, in the same format as retrieval cases, and its patch is rebuilt at the pinned commit. A validator checks that every edit's `old` lines match.
+- `build_diff(repo, edits, context=0)` in `changesrequested.evals.edits` rebuilds the patch. The default gives zero-context hunks (validation and retrieval queries use these). `context=N` adds up to N unchanged lines around each hunk, read from the checkout and never stored, so a reviewer sees a normal diff that plain `git apply` accepts. Edits whose context would touch or overlap are merged into one hunk. The review eval uses `context=3`.
 - The `description` field is ground truth and is never placed in a prompt.
 - A clean diff sets `"bug_type": null` and `"location": null`, with `needs_context: false` and an empty `context_symbols`. Its `description` says why the change is harmless. Every field is written out explicitly, including the nulls.
 - A bug's `location` follows the same line rules as a retrieval case's `relevant` range.

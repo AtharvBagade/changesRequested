@@ -1,0 +1,467 @@
+import json
+import socket
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+import yaml
+from typer.testing import CliRunner
+
+from changesrequested.agent.diff import DiffError, parse_diff, parse_unified_diff
+from changesrequested.agent.graph import (
+    IndexNotFoundError,
+    build_graph,
+    load_context,
+    run_review,
+)
+from changesrequested.agent.nodes import (
+    ReviewContext,
+    build_queries,
+    estimate_tokens,
+    retrieve,
+)
+from changesrequested.agent.prompts import analyze_prompt
+from changesrequested.agent.state import ReviewState
+from changesrequested.cli import app
+from changesrequested.config import MockModel, Settings
+from changesrequested.evals.cases import load_seeded_bugs
+from changesrequested.evals.edits import build_diff
+from changesrequested.indexing.build import chunk_repo, index_dir
+from changesrequested.indexing.store import write_store
+from changesrequested.models.factory import make_adapter
+
+FIXTURES = Path(__file__).parent / "fixtures"
+SMOKE_REPO = FIXTURES / "smoke_repo"
+SMOKE_DATA = FIXTURES / "smoke_data"
+RESPONSES = SMOKE_DATA / "mock_responses.json"
+INVOICES = "ledger/invoices.py"
+SETTINGS = Settings(retriever="bm25")
+
+runner = CliRunner()
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*args: Any, **kwargs: Any) -> None:
+        raise AssertionError("tests must not open a socket")
+
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+
+
+@pytest.fixture
+def index_root(tmp_path: Path) -> Path:
+    """The smoke repo's AST index, with placeholder vectors (BM25 needs none).
+
+    Chunk ids are deterministic: files in sorted path order, chunks in file
+    order. mock_responses.json cites ids 2 (fees.py late_fee_cents) and 10
+    (test_overdue_invoice_owes_balance_plus_fee); see test_canned_evidence_ids.
+    """
+    root = tmp_path / "indexes"
+    chunks = chunk_repo(SMOKE_REPO, "ast", SETTINGS)
+    write_store(
+        index_dir("smoke_repo", "ast", root), chunks, np.zeros((len(chunks), 4))
+    )
+    return root
+
+
+def smoke_diffs() -> tuple[str, str]:
+    bug, clean = load_seeded_bugs(SMOKE_DATA / "manifest.jsonl")
+    return (
+        build_diff(SMOKE_REPO, bug.edits, context=3),
+        build_diff(SMOKE_REPO, clean.edits, context=3),
+    )
+
+
+def context(
+    index_root: Path,
+    responses: Path = RESPONSES,
+    settings: Settings = SETTINGS,
+    report_format: str = "markdown",
+) -> tuple[ReviewContext, str]:
+    entry = MockModel(name="mock", provider="mock", model="mock-1", responses=responses)
+    adapter = make_adapter(entry, cache_dir=None)
+    return load_context(
+        SMOKE_REPO,
+        "ast",
+        settings,
+        adapter,
+        report_format,  # type: ignore[arg-type]
+        index_root=index_root,
+    )
+
+
+def parsed_state(diff: str) -> ReviewState:
+    return ReviewState(
+        diff=diff, index_id="smoke_repo/ast", files=parse_diff(diff, SMOKE_REPO)
+    )
+
+
+# parse_diff
+
+
+def test_parse_diff_finds_the_changed_function() -> None:
+    bug_diff, _ = smoke_diffs()
+
+    [change] = parse_diff(bug_diff, SMOKE_REPO)
+
+    assert (change.path, change.status, change.parsed) == (INVOICES, "modified", True)
+    assert [h.added for h in change.hunks] == [[25]]
+    [symbol] = change.symbols
+    assert symbol.name == "amount_owed_cents"
+    assert (symbol.start_line, symbol.end_line) == (20, 25)
+    assert (
+        symbol.signature
+        == "def amount_owed_cents(invoice: Invoice, today: date) -> int:"
+    )
+    assert (
+        symbol.docstring == "Balance plus any late fee. A settled invoice owes nothing."
+    )
+
+
+def test_parse_diff_credits_the_innermost_symbol() -> None:
+    _, clean_diff = smoke_diffs()
+
+    [change] = parse_diff(clean_diff, SMOKE_REPO)
+
+    assert [s.name for s in change.symbols] == ["Invoice.balance_cents"]
+    assert change.symbols[0].docstring == "What is still unpaid, in cents."
+
+
+def test_class_level_change_marks_the_class() -> None:
+    diff = (
+        f"--- a/{INVOICES}\n+++ b/{INVOICES}\n"
+        "@@ -14 +14 @@\n-    paid_cents: int = 0\n+    paid_cents: int = 1\n"
+    )
+
+    [change] = parse_diff(diff, SMOKE_REPO)
+
+    assert [(s.name, s.kind, s.start_line) for s in change.symbols] == [
+        ("Invoice", "class", 9)
+    ]
+
+
+def test_pure_deletion_points_at_the_line_before() -> None:
+    diff = (
+        f"--- a/{INVOICES}\n+++ b/{INVOICES}\n"
+        "@@ -23,2 +22,0 @@\n-    if balance <= 0:\n-        return 0\n"
+    )
+
+    [change] = parse_diff(diff, SMOKE_REPO)
+
+    assert change.hunks[0].deleted_at == [22]
+    assert [s.name for s in change.symbols] == ["amount_owed_cents"]
+
+
+def test_unparseable_result_keeps_files_and_hunks() -> None:
+    diff = (
+        f"--- a/{INVOICES}\n+++ b/{INVOICES}\n"
+        "@@ -25 +25 @@\n-    return balance + late_fee_cents(today, invoice.due)\n"
+        "+    return balance +\n"
+    )
+
+    [change] = parse_diff(diff, SMOKE_REPO)
+
+    assert not change.parsed
+    assert change.symbols == []
+    assert change.hunks[0].added == [25]
+
+
+def test_hunk_that_does_not_match_the_checkout_is_unparsed() -> None:
+    diff = f"--- a/{INVOICES}\n+++ b/{INVOICES}\n@@ -1 +1 @@\n-not this line\n+x\n"
+
+    [change] = parse_diff(diff, SMOKE_REPO)
+
+    assert not change.parsed
+    assert len(change.hunks) == 1
+
+
+def test_added_and_deleted_files() -> None:
+    diff = (
+        "diff --git a/ledger/new.py b/ledger/new.py\n"
+        "new file mode 100644\n"
+        "--- /dev/null\n+++ b/ledger/new.py\n"
+        "@@ -0,0 +1,2 @@\n+def fresh():\n+    return 1\n"
+        "diff --git a/ledger/fees.py b/ledger/fees.py\n"
+        "deleted file mode 100644\n"
+        "--- a/ledger/fees.py\n+++ /dev/null\n"
+        '@@ -1 +0,0 @@\n-"""Late fees for unpaid invoices."""\n'
+    )
+
+    added, deleted = parse_diff(diff, SMOKE_REPO)
+
+    assert (added.path, added.status) == ("ledger/new.py", "added")
+    assert [s.name for s in added.symbols] == ["fresh"]
+    assert (deleted.path, deleted.status, deleted.symbols) == (
+        "ledger/fees.py",
+        "deleted",
+        [],
+    )
+
+
+def test_plain_diff_headers_and_removed_line_starting_with_dashes() -> None:
+    diff = (
+        "--- ledger/a.py\t2026-01-01 00:00:00\n"
+        "+++ ledger/a.py\t2026-01-02 00:00:00\n"
+        "@@ -1,2 +1 @@\n"
+        "--- not a header\n"
+        " keep\n"
+        "\\ No newline at end of file\n"
+    )
+
+    [raw] = parse_unified_diff(diff)
+
+    assert (raw.old_path, raw.new_path) == ("ledger/a.py", "ledger/a.py")
+    assert raw.hunks[0].lines == ["--- not a header", " keep"]
+
+
+def test_not_a_diff_raises() -> None:
+    with pytest.raises(DiffError):
+        parse_unified_diff("hello\n")
+
+
+# build_queries and retrieve
+
+
+def test_one_query_per_changed_symbol() -> None:
+    bug_diff, _ = smoke_diffs()
+
+    update = build_queries(parsed_state(bug_diff), None)  # type: ignore[arg-type]
+
+    [query] = update["queries"]
+    assert query.source == f"{INVOICES}::amount_owed_cents"
+    assert query.text == (
+        "amount_owed_cents\n"
+        "def amount_owed_cents(invoice: Invoice, today: date) -> int:\n"
+        "Balance plus any late fee. A settled invoice owes nothing."
+    )
+
+
+def test_hunk_outside_any_symbol_queries_its_text() -> None:
+    diff = (
+        "--- a/ledger/fees.py\n+++ b/ledger/fees.py\n"
+        "@@ -6 +6 @@\n-DAILY_FEE_CENTS = 25\n+DAILY_FEE_CENTS = 30\n"
+    )
+
+    update = build_queries(parsed_state(diff), None)  # type: ignore[arg-type]
+
+    [query] = update["queries"]
+    assert query.source == "ledger/fees.py:6"
+    assert query.text == "DAILY_FEE_CENTS = 25\nDAILY_FEE_CENTS = 30"
+
+
+def test_retrieve_adds_linked_tests_and_dedupes(index_root: Path) -> None:
+    ctx, _ = context(index_root)
+    bug_diff, _ = smoke_diffs()
+    state = parsed_state(bug_diff)
+    state = state.model_copy(update=build_queries(state, ctx))
+
+    chunks = retrieve(state, ctx)["chunks"]
+
+    ids = [c.chunk_id for c in chunks]
+    assert len(ids) == len(set(ids))
+    assert 2 in ids  # late_fee_cents, found by BM25
+    linked = {c.chunk_id for c in chunks if c.reason == "linked_test"}
+    assert linked == {10, 11}  # the tests that call amount_owed_cents
+
+
+def test_retrieve_caps_context_at_the_token_budget(index_root: Path) -> None:
+    budget = 120
+    ctx, _ = context(
+        index_root, settings=Settings(retriever="bm25", context_token_budget=budget)
+    )
+    bug_diff, _ = smoke_diffs()
+    state = parsed_state(bug_diff)
+    state = state.model_copy(update=build_queries(state, ctx))
+
+    update = retrieve(state, ctx)
+
+    assert update["chunks"]
+    assert sum(c.tokens for c in update["chunks"]) <= budget
+    assert all(c.tokens == estimate_tokens(c.text) for c in update["chunks"])
+    assert update["attempts"] == 1
+
+
+def test_estimate_is_four_characters_per_token() -> None:
+    assert [estimate_tokens(t) for t in ["", "abc", "abcd", "abcde"]] == [0, 1, 1, 2]
+
+
+def test_prompt_labels_chunks_with_id_file_and_lines(index_root: Path) -> None:
+    ctx, index_id = context(index_root)
+    bug_diff, _ = smoke_diffs()
+
+    state = run_review(ctx, bug_diff, index_id)
+    prompt = analyze_prompt(state.diff, state.chunks)
+
+    assert "late_fee_cents(invoice.due, today)" in prompt
+    assert "### chunk 2: ledger/fees.py lines 10-18 (late_fee_cents)" in prompt
+
+
+# The whole graph
+
+
+def test_graph_runs_end_to_end_and_catches_the_seeded_bug(index_root: Path) -> None:
+    ctx, index_id = context(index_root)
+    bug_diff, _ = smoke_diffs()
+
+    state = run_review(ctx, bug_diff, index_id)
+
+    assert state.errors == []
+    [finding] = state.findings
+    assert (finding.file, finding.line, finding.severity) == (INVOICES, 25, "high")
+    retrieved = {c.chunk_id for c in state.chunks}
+    assert set(finding.evidence_chunk_ids) <= retrieved
+    assert [u.node for u in state.usage] == [
+        "parse_diff",
+        "build_queries",
+        "retrieve",
+        "analyze",
+        "render",
+    ]
+    analyze_usage = state.usage[3]
+    assert analyze_usage.tokens_in > 0 and analyze_usage.tokens_out > 0
+    assert state.report.startswith("# Review\n")
+    assert "### 1. ledger/invoices.py:25 (high)" in state.report
+    assert "chunk 2 (ledger/fees.py:10-18 late_fee_cents)" in state.report
+
+
+def test_canned_evidence_ids_name_the_cited_chunks(index_root: Path) -> None:
+    ctx, _ = context(index_root)
+    canned = json.loads(RESPONSES.read_text())["Analysis"][0]["responses"][0]
+    [finding] = canned["findings"]
+
+    cited = [ctx.index_chunks[i] for i in finding["evidence_chunk_ids"]]
+
+    assert [(c.file, c.symbol) for c in cited] == [
+        ("ledger/fees.py", "late_fee_cents"),
+        ("tests/test_invoices.py", "test_overdue_invoice_owes_balance_plus_fee"),
+    ]
+
+
+def test_clean_diff_gives_no_findings(index_root: Path) -> None:
+    ctx, index_id = context(index_root)
+    _, clean_diff = smoke_diffs()
+
+    state = run_review(ctx, clean_diff, index_id)
+
+    assert state.findings == []
+    assert state.errors == []
+    assert "No findings." in state.report
+
+
+def test_schema_failure_is_recorded_and_the_graph_finishes(
+    index_root: Path, tmp_path: Path
+) -> None:
+    responses = tmp_path / "bad.json"
+    responses.write_text(json.dumps({"Analysis": ["not json"]}))
+    ctx, index_id = context(index_root, responses=responses)
+    bug_diff, _ = smoke_diffs()
+
+    state = run_review(ctx, bug_diff, index_id)
+
+    assert state.findings == []
+    assert len(state.errors) == 1
+    assert state.errors[0].startswith("analyze: schema failure:")
+    assert "## Errors" in state.report
+
+
+def test_json_report(index_root: Path) -> None:
+    ctx, index_id = context(index_root, report_format="json")
+    bug_diff, _ = smoke_diffs()
+
+    report = json.loads(run_review(ctx, bug_diff, index_id).report)
+
+    assert report["index_id"] == "smoke_repo/ast"
+    assert report["findings"][0]["evidence_chunk_ids"] == [2, 10]
+    assert all("text" not in c for c in report["context"])
+    # render cannot time itself into its own report
+    assert [u["node"] for u in report["usage"]][-1] == "analyze"
+
+
+def test_graph_has_the_skeleton_nodes(index_root: Path) -> None:
+    ctx, _ = context(index_root)
+
+    nodes = set(build_graph(ctx).get_graph().nodes)
+
+    assert {"parse_diff", "build_queries", "retrieve", "analyze", "render"} <= nodes
+
+
+def test_missing_index_raises(tmp_path: Path) -> None:
+    with pytest.raises(IndexNotFoundError, match="chreq index"):
+        context(tmp_path / "nowhere")
+
+
+# CLI
+
+
+def write_config(tmp_path: Path) -> Path:
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        yaml.safe_dump(
+            {
+                "settings": {"retriever": "bm25"},
+                "models": [
+                    {
+                        "name": "mock-main",
+                        "provider": "mock",
+                        "model": "mock-1",
+                        "responses": str(RESPONSES),
+                    }
+                ],
+            }
+        )
+    )
+    return path
+
+
+def review(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *extra: str):
+    monkeypatch.chdir(tmp_path)  # index lookup and response cache are relative
+    monkeypatch.setenv("CHREQ_CONFIG", str(write_config(tmp_path)))
+    diff_file = tmp_path / "change.diff"
+    diff_file.write_text(smoke_diffs()[0])
+    args = ["review", "--diff", str(diff_file), "--repo", str(SMOKE_REPO)]
+    return runner.invoke(app, [*args, "--model", "mock-main", *extra])
+
+
+def test_cli_prints_a_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, index_root: Path
+) -> None:
+    result = review(tmp_path, monkeypatch)
+
+    assert result.exit_code == 0, result.output
+    assert "### 1. ledger/invoices.py:25 (high)" in result.output
+
+
+def test_cli_json_format(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, index_root: Path
+) -> None:
+    result = review(tmp_path, monkeypatch, "--format", "json")
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["findings"][0]["line"] == 25
+
+
+def test_cli_without_index_says_to_run_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = review(tmp_path, monkeypatch, "--chunker", "naive")
+
+    assert result.exit_code == 1
+    assert "chreq index" in result.output
+
+
+def test_cli_unknown_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, index_root: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CHREQ_CONFIG", str(write_config(tmp_path)))
+    diff_file = tmp_path / "change.diff"
+    diff_file.write_text(smoke_diffs()[0])
+
+    result = runner.invoke(
+        app,
+        ["review", "--diff", str(diff_file), "--repo", str(SMOKE_REPO), "--model", "x"],
+    )
+
+    assert result.exit_code == 1
+    assert "unknown model" in result.output

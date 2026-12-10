@@ -7,6 +7,7 @@ import pytest
 import yaml
 from pydantic import BaseModel
 
+from changesrequested.agent.schemas import Analysis
 from changesrequested.config import CloudModel, MockModel, read_config
 from changesrequested.evals.cases import load_seeded_bugs
 from changesrequested.evals.validate import validate_bugs_file
@@ -255,13 +256,6 @@ def test_smoke_manifest_passes_validation() -> None:
 
 
 def test_smoke_responses_catch_only_the_seeded_bug(tmp_path: Path) -> None:
-    class Finding(BaseModel):
-        file: str
-        line: int
-
-    class Analysis(BaseModel):
-        findings: list[Finding]
-
     entry = MockModel(
         name="mock",
         provider="mock",
