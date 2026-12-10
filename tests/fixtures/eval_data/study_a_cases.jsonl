@@ -1,0 +1,2 @@
+{"id": "q01", "kind": "question", "query": "Which items need_reorder?", "relevant": [{"file": "shelf/inventory.py", "symbol": "Inventory.needs_reorder", "lines": [30, 35]}], "notes": "BM25 over AST chunks ranks the needs_reorder method first", "split": "heldout"}
+{"id": "q02", "kind": "question", "query": "unit_price lookup", "relevant": [{"file": "shelf/inventory.py", "symbol": "Item", "lines": [6, 10]}], "notes": "BM25 never retrieves the relevant range", "split": "tuning"}

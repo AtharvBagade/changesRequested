@@ -14,7 +14,9 @@ from changesrequested.config import (
     endpoint_reachable,
     read_config,
 )
-from changesrequested.evals.cases import EvalDataError
+from changesrequested.evals import study_a
+from changesrequested.evals.cases import EvalDataError, load_retrieval_cases
+from changesrequested.evals.edits import EditError
 from changesrequested.evals.validate import validate_bugs_file, validate_cases_file
 from changesrequested.indexing.build import build_index
 from changesrequested.indexing.chunkers import CHUNKERS
@@ -28,6 +30,8 @@ config_app = typer.Typer(help="Inspect config.yaml.", no_args_is_help=True)
 app.add_typer(config_app, name="config")
 data_app = typer.Typer(help="Check labeled eval data.", no_args_is_help=True)
 app.add_typer(data_app, name="data")
+eval_app = typer.Typer(help="Run the retrieval or review evals.", no_args_is_help=True)
+app.add_typer(eval_app, name="eval")
 
 
 @app.callback()
@@ -75,10 +79,37 @@ def review() -> None:
     _not_implemented("review")
 
 
-@app.command("eval")
-def eval_() -> None:
-    """Run the retrieval or review evals."""
-    _not_implemented("eval")
+@eval_app.command("retrieval")
+def eval_retrieval(
+    config: Annotated[
+        str, typer.Option(help=f"Study A config: {', '.join(study_a.CONFIGS)}.")
+    ],
+    cases: Annotated[
+        Path, typer.Option(help="Retrieval cases JSONL file.")
+    ] = Path("evals/retrieval_cases.jsonl"),
+    repo: Annotated[
+        Path, typer.Option(help="Checkout the cases were labeled against.")
+    ] = Path("corpora/structlog"),
+    out: Annotated[
+        Path | None,
+        typer.Option(help="Results file [default: results/study_a/<config>.jsonl]."),
+    ] = None,
+) -> None:
+    """Score one retrieval config on the labeled cases and write results JSONL."""
+    if not repo.is_dir():
+        typer.echo(f"error: repo not found: {repo}", err=True)
+        raise typer.Exit(code=2)
+    try:
+        settings = read_config().settings
+        loaded = load_retrieval_cases(cases)
+        lines = study_a.run_config(config, loaded, repo, settings)
+    except (ConfigError, EvalDataError, EditError, ValueError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from None
+    path = out or study_a.default_out(config, settings)
+    study_a.write_results(lines, path)
+    typer.echo(study_a.summarize(lines))
+    typer.echo(f"wrote {len(lines)} lines to {path}")
 
 
 @app.command()
