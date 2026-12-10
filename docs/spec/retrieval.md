@@ -34,6 +34,15 @@ Every retriever implements `retrieve(query, k)` and returns chunks with scores.
 - Hybrid: reciprocal rank fusion of the BM25 and vector rankings.
 - Optional cross-encoder reranker after hybrid retrieval. Off by default. This is the first thing to cut if the schedule slips.
 
+Contract (`changesrequested.retrieval`):
+
+- `base.Retriever` is a protocol with `retrieve(query: str, k: int) -> list[ScoredChunk]`. It returns at most `k` results, sorted best first. Equal scores break on the lower chunk id, so rankings are reproducible.
+- `base.ScoredChunk(chunk_id, chunk, score)`: `chunk_id` is the chunk's row in the index store (its position in `read_store`'s list), which identifies a chunk across retrievers. Scores are comparable only within one retriever.
+- Retrievers are built from a loaded index: `chunks, vectors = read_store(index_dir(repo, chunker))`, then `BM25Retriever(chunks)` or `VectorRetriever(chunks, vectors, settings)`.
+- `k = 0`, a blank query or an empty index returns `[]`. A negative `k` raises `ValueError`.
+- BM25 (`bm25.BM25Retriever`) is `rank_bm25`'s `BM25Okapi` with default parameters. Text and query are tokenized the same way: each `[A-Za-z0-9_]+` word, lowercased, followed by its snake_case and CamelCase parts when it has more than one (`lookupUser` gives `lookupuser`, `lookup`, `user`). It returns only chunks scoring above zero, so it can return fewer than `k`.
+- Vector (`vector.VectorRetriever`) embeds the query with `embed` and scores every chunk by cosine similarity. Stored and query vectors are normalized at search time. It returns `min(k, number of chunks)` results.
+
 ## Configs
 
 | Config | Chunker | Retriever | Question it answers |
