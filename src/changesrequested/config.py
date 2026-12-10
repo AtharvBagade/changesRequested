@@ -20,7 +20,8 @@ PROVIDER_KEY_ENV = {"anthropic": "ANTHROPIC_API_KEY", "google": "GEMINI_API_KEY"
 
 
 # Retrievers `make_retriever` can build, chosen by settings.retriever.
-RetrieverName = Literal["bm25", "vector", "hybrid"]
+# hybrid_rerank is hybrid followed by the cross-encoder reranker.
+RetrieverName = Literal["bm25", "vector", "hybrid", "hybrid_rerank"]
 
 
 class ConfigError(Exception):
@@ -46,8 +47,21 @@ class Settings(BaseModel):
     # One sentence-transformers model for every study. No default, so the id
     # lives only in config.yaml.
     embedding_model: str | None = None
-    # Which retriever finds context for a review: bm25, vector or hybrid (RRF).
+    # Which retriever finds context for a review: bm25, vector, hybrid (RRF)
+    # or hybrid_rerank. Read it through `retriever_name`, which applies rerank.
     retriever: RetrieverName = "hybrid"
+    # Rerank hybrid results with a cross-encoder (config A5). Off by default.
+    # It turns `retriever: hybrid` into hybrid_rerank and needs rerank_model.
+    rerank: bool = False
+    # A sentence-transformers CrossEncoder id. No default, so the id lives only
+    # in config.yaml.
+    rerank_model: str | None = None
+
+    @model_validator(mode="after")
+    def _rerank_follows_hybrid(self) -> "Settings":
+        if self.rerank and self.retriever not in ("hybrid", "hybrid_rerank"):
+            raise ValueError(f"rerank needs retriever hybrid, got '{self.retriever}'")
+        return self
 
 
 class CloudModel(BaseModel):
