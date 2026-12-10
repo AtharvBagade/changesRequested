@@ -19,7 +19,7 @@ from changesrequested.config import CloudModel, LocalModel
 from changesrequested.models.base import BaseAdapter, RawCompletion, Usage
 from changesrequested.models.cache import ResponseCache
 
-MAX_TOKENS = 4096
+MAX_TOKENS = 16000
 PLACEHOLDER_KEY = "not-needed"
 UNFINISHED = ("length", "content_filter")
 

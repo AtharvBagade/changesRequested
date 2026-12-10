@@ -16,6 +16,7 @@ ADAPTERS: dict[str, str] = {
     "anthropic": "changesrequested.models.claude:ClaudeAdapter",
     "ollama": "changesrequested.models.local:LocalAdapter",
     "vllm": "changesrequested.models.local:LocalAdapter",
+    "google": "changesrequested.models.gemini:GeminiAdapter",
 }
 
 

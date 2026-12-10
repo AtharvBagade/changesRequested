@@ -17,6 +17,7 @@ dependencies = [
     "rank_bm25>=0.2.2",
     "anthropic>=2.19",
     "openai>=1.40",
+    "google-genai>=3.9",
     "pytest>=8",
     "ruff>=0.5",
 ]
