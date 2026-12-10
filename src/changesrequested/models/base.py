@@ -101,7 +101,7 @@ class BaseAdapter(ABC):
         key = None
         raw = None
         if self.cache is not None:
-            key = self.cache.key(prompt, schema, self.entry)
+            key = self.cache.key(prompt, schema, self.entry, self.cache.salt)
             raw = self.cache.get(key)
         cached = raw is not None
         if raw is None:

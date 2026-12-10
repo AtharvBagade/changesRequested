@@ -30,8 +30,12 @@ def make_adapter(
     entry: AnyModel,
     *,
     cache_dir: Path | None = DEFAULT_CACHE_DIR,
+    cache_salt: str | None = None,
 ) -> ModelAdapter:
-    """Return the adapter for `entry`, caching under `cache_dir` (None: off)."""
+    """Return the adapter for `entry`, caching under `cache_dir` (None: off).
+
+    `cache_salt` goes into every cache key (see models/cache.py).
+    """
     target = ADAPTERS.get(entry.provider)
     if target is None:
         raise UnsupportedProviderError(
@@ -39,5 +43,5 @@ def make_adapter(
         )
     module_name, class_name = target.split(":")
     adapter_class = getattr(importlib.import_module(module_name), class_name)
-    cache = ResponseCache(cache_dir) if cache_dir is not None else None
+    cache = ResponseCache(cache_dir, cache_salt) if cache_dir is not None else None
     return adapter_class(entry, cache)

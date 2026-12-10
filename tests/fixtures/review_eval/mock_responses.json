@@ -1,0 +1,58 @@
+{
+  "ContextGrade": [{"responses": [{"sufficient": true, "missing": []}]}],
+  "RewrittenQueries": [{"responses": [{"queries": ["late_fee_cents"]}]}],
+  "Analysis": [
+    {
+      "if_prompt_contains": "late_fee_cents(invoice.due, today)",
+      "responses": [
+        {
+          "findings": [
+            {
+              "file": "ledger/invoices.py",
+              "line": 25,
+              "severity": "high",
+              "claim": "late_fee_cents takes (today, due) but is called with (invoice.due, today).",
+              "evidence_chunk_ids": [2],
+              "suggested_test": "An invoice 10 days overdue owes its balance plus a fee."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "if_prompt_contains": "- GRACE_DAYS + 1",
+      "responses": [
+        {
+          "findings": [
+            {
+              "file": "ledger/fees.py",
+              "line": 16,
+              "severity": "medium",
+              "claim": "days_late is one too high, so a fee is charged on the last grace day.",
+              "evidence_chunk_ids": [999],
+              "suggested_test": "No fee on the last grace day."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "if_prompt_contains": "What is still unpaid, in cents.",
+      "responses": [
+        {
+          "findings": [
+            {
+              "file": "ledger/invoices.py",
+              "line": 17,
+              "severity": "low",
+              "claim": "The docstring should say an overpaid invoice has a negative balance.",
+              "evidence_chunk_ids": [],
+              "suggested_test": "An overpaid invoice has a negative balance."
+            }
+          ]
+        }
+      ]
+    },
+    {"responses": [{"findings": []}]}
+  ]
+}

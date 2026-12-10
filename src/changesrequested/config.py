@@ -19,6 +19,11 @@ DEFAULT_CONFIG_PATH = Path("config.yaml")
 PROVIDER_KEY_ENV = {"anthropic": "ANTHROPIC_API_KEY", "google": "GEMINI_API_KEY"}
 
 
+# Optional per-model prices in US dollars per million tokens. They price a
+# review in Study B and are left out of the response cache key.
+PRICE_FIELDS = ("price_in_per_mtok", "price_out_per_mtok")
+
+
 # Retrievers `make_retriever` can build, chosen by settings.retriever.
 # hybrid_rerank is hybrid followed by the cross-encoder reranker.
 RetrieverName = Literal["bm25", "vector", "hybrid", "hybrid_rerank"]
@@ -75,6 +80,10 @@ class CloudModel(BaseModel):
     provider: Literal["anthropic", "google"]
     model: str
     endpoint: str | None = None
+    # Dollars per million input and output tokens, for Study B cost. Unset
+    # means the cost is unknown and reported as null.
+    price_in_per_mtok: float | None = Field(default=None, ge=0)
+    price_out_per_mtok: float | None = Field(default=None, ge=0)
 
     @property
     def key_env(self) -> str:

@@ -77,6 +77,44 @@ One JSON line per config, case and run in `results/*.jsonl`.
 - **`commit`:** this repo's `git rev-parse HEAD` in the working directory, or null outside git.
 - **`retrieved`:** the location of each retrieved chunk, best first, for failure analysis.
 
+### Study B lines
+
+`chreq eval review [--model <name>] [--manifest evals/seeded_bugs/manifest.jsonl] [--repo corpora/structlog] [--chunker ast] [--runs 3] [--out <file>]` (`changesrequested.evals.study_b`) reviews every manifest entry `runs` times per model and writes one JSON line per model, case and run. Without `--model` it runs every available entry and prints `skipped <name>: <reason>` for each one it skips. The repo must already have an index for the chunker, as for `chreq review`. Each model's file is replaced on every run; the default is `<results_dir>/study_b/<model name>.jsonl`, and `--out` writes every model's lines to one file instead. A short summary per model follows each run.
+
+```json
+{"study": "B", "config": "ast-hybrid", "model": "<id>", "model_name": "local-main", "provider": "ollama",
+ "quant": "Q4_K_M", "date": "<YYYY-MM-DD>", "commit": "<git sha>", "corpus": "structlog",
+ "corpus_commit": "<pinned sha>", "versions": {"python": "3.11.9", "numpy": "2.4.6", "...": "..."},
+ "case": "b07", "run": 2, "needs_context": true, "is_clean": false, "caught": true,
+ "findings": 2, "dropped": 1,
+ "matched_findings": [{"id": "2f6b882b3a06", "file": "src/pkg/cache.py", "line": 54, "severity": "high", "claim": "..."}],
+ "unmatched_findings": [{"id": "c0d4d8cf3792", "file": "src/pkg/cache.py", "line": 90, "severity": "low", "claim": "..."}],
+ "citations": {"findings": 3, "files_checked": 3, "files_valid": 3, "lines_checked": 3, "lines_valid": 2,
+               "evidence_checked": 4, "evidence_valid": 3},
+ "schema_fail": false, "repaired": false, "fallback": false, "completed": true, "cached": false,
+ "tokens_in": 7210, "tokens_out": 880, "latency_s": 14.2, "cost_usd": 0.0348}
+```
+
+- **Review input:** the unified diff `build_diff(repo, edits, context=3)` rebuilds from the entry's edits. Nothing else from the manifest reaches the model; `description`, `bug_type` and `location` never appear in a prompt.
+- **Catch:** a finding catches the bug when it is in `location.file` and its line is within 3 lines of the range: `start - 3 <= line <= end + 3`, inclusive. `location` refers to the checkout before the edits and a finding's line to the changed file, so the range is first moved to changed-file lines: lines the entry's edits add or remove above the range shift it, and those inside it stretch or shrink it. **Catches use verified findings**, the ones that survive `verify` and that the user sees; a finding the verifier dropped never counts as a catch. `caught` is null for a clean diff.
+- **`findings`, `dropped`:** verified findings and findings the verifier dropped. **`matched_findings`** are the verified findings that catch the bug; **`unmatched_findings`** are the other verified findings (every finding on a clean diff). Each has an `id`, the first 12 hex digits of a SHA-256 of the model name, case, file, line and claim, so the same finding gets the same id in every run and rerun and one adjudication label covers it.
+- **`citations`:** the verifier's counts, taken before it drops anything (see `agent.md`).
+- **`schema_fail`, `repaired`, `fallback`:** from `analyze`. **`completed`:** the graph reached `render` and `fallback` is false.
+- **`tokens_in`, `tokens_out`:** summed over every model call of the review, repair included. **`latency_s`:** summed over every node of the review: each model call's latency (the original call's on a cache hit) plus the local nodes' wall time. **`cached`:** every model call of the review was a cache hit.
+- **`cost_usd`:** `(tokens_in * price_in_per_mtok + tokens_out * price_out_per_mtok) / 1e6` from the entry's prices (`architecture.md`); null when a cloud entry has no price, 0 for local and mock entries. It is computed from usage, so a cached review reports the cost of its original calls.
+- **`quant`:** for an `ollama` entry, `details.quantization_level` from the server's `/api/show`, read once per model before its runs; null if the server cannot be reached, for `vllm` (no such endpoint), and for cloud and mock entries.
+- **`config`:** `<chunker>-<retriever>`, the retriever `settings.retriever` names. **`corpus_commit`, `versions`, `commit`:** as for Study A.
+- **Runs:** `run` is 1-based. Every response-cache key for run `n` is salted with `run-n`, so the runs of a case are separate model calls and their spread is real, while rerunning the same run index is a cache hit and costs nothing.
+
+**Metrics** (`study_b.study_b_metrics(lines)`, for one model's lines) report each count with its total:
+
+- `catch` and `context_catch` (the `needs_context` bugs only): caught reviews over bug reviews, pooled over runs, with `per_run`, each run's catch count in run order, as the spread.
+- `findings` and `unmatched_findings`: the inputs to the false-alarm rate. The rate itself needs the adjudication labels and is computed with them. `clean_reviews_with_findings` counts clean-diff reviews that raised anything.
+- `citation_validity`: valid over checked, summed over files, lines and evidence ids.
+- `schema_fail` over reviews, and `repaired` over schema failures.
+- `completed` over reviews.
+- `latency_p50_s`, `latency_p95_s` (linear interpolation), `tokens_in_mean`, `tokens_out_mean`, `cost_usd_mean` and `cost_usd_total` (null if any review's cost is null).
+
 ## Report
 
 `chreq report [--results <dir>] [--readme README.md] [--check]` (`changesrequested.evals.report`) renders each README table from results files between a pair of marker comments, `<!-- chreq:<name>:start -->` and `<!-- chreq:<name>:end -->`. Only the text between the markers is replaced; the rest of the README is kept byte for byte. `--results` defaults to `results_dir` in `config.yaml`. Each marker must appear exactly once, or the command fails and writes nothing. `--check` writes nothing and exits 1 if the README differs from what would be rendered. The output depends only on the results files, so rerunning on the same results gives a byte-identical README. `report.SECTIONS` maps each marker name to its renderer; Study B adds its own entry and markers.
