@@ -2,7 +2,7 @@
 
 import time
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import typer
 from dotenv import load_dotenv
@@ -70,9 +70,48 @@ def index(
 
 
 @app.command()
-def review() -> None:
-    """Review a diff against an indexed repo."""
-    _not_implemented("review")
+def review(
+    diff: Annotated[
+        Path, typer.Option(exists=True, dir_okay=False, help="Unified diff file.")
+    ],
+    repo: Annotated[
+        Path,
+        typer.Option(
+            exists=True, file_okay=False, help="Checkout the diff applies to."
+        ),
+    ],
+    model: Annotated[str, typer.Option(help="Model name from config.yaml.")],
+    chunker: Annotated[
+        str, typer.Option(help=f"Index to use, one of: {', '.join(CHUNKERS)}.")
+    ] = "ast",
+    output_format: Annotated[
+        Literal["markdown", "json"],
+        typer.Option("--format", help="markdown or json."),
+    ] = "markdown",
+) -> None:
+    """Review a diff against an indexed repo and print the report."""
+    # Imported here so other commands start without loading LangGraph.
+    from changesrequested.agent.graph import (
+        IndexNotFoundError,
+        load_context,
+        run_review,
+    )
+    from changesrequested.models.factory import make_adapter
+
+    if chunker not in CHUNKERS:
+        typer.echo(f"error: unknown chunker '{chunker}'", err=True)
+        raise typer.Exit(code=1)
+    try:
+        config = read_config()
+        adapter = make_adapter(config.get_model(model))
+        ctx, index_id = load_context(
+            repo, chunker, config.settings, adapter, output_format
+        )
+    except (ConfigError, IndexNotFoundError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from None
+    state = run_review(ctx, diff.read_text(encoding="utf-8"), index_id)
+    typer.echo(state.report, nl=False)
 
 
 @app.command("eval")

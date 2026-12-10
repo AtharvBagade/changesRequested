@@ -1,0 +1,89 @@
+"""The review graph and how to run it.
+
+    parse_diff -> build_queries -> retrieve -> analyze -> render
+
+Each edge is one `add_edge` call below, so later nodes slot in by replacing
+an edge: CR-19 replaces `retrieve -> analyze` with `retrieve -> grade_context`
+plus a conditional edge (to `analyze`, or to `rewrite_query -> retrieve`), and
+CR-20 replaces `analyze -> render` with `analyze -> verify -> render`.
+"""
+
+from functools import partial
+from pathlib import Path
+
+from langgraph.graph import END, START, StateGraph
+
+from changesrequested.agent import nodes
+from changesrequested.agent.nodes import ReportFormat, ReviewContext
+from changesrequested.agent.state import ReviewState
+from changesrequested.config import Settings
+from changesrequested.indexing.build import INDEX_ROOT, index_dir
+from changesrequested.indexing.embed import embed
+from changesrequested.indexing.store import CHUNKS_FILE, read_store
+from changesrequested.models.base import ModelAdapter
+from changesrequested.retrieval.factory import make_retriever
+from changesrequested.retrieval.vector import EmbedFn
+
+NODES = {
+    "parse_diff": nodes.parse_diff,
+    "build_queries": nodes.build_queries,
+    "retrieve": nodes.retrieve,
+    "analyze": nodes.analyze,
+    "render": nodes.render,
+}
+
+
+class IndexNotFoundError(Exception):
+    """The repo has no index for the chunker; run `chreq index` first."""
+
+
+def build_graph(ctx: ReviewContext):
+    graph = StateGraph(ReviewState)
+    for name, node in NODES.items():
+        graph.add_node(name, partial(node, ctx=ctx))
+    graph.add_edge(START, "parse_diff")
+    graph.add_edge("parse_diff", "build_queries")
+    graph.add_edge("build_queries", "retrieve")
+    graph.add_edge("retrieve", "analyze")  # CR-19: grade_context goes here
+    graph.add_edge("analyze", "render")  # CR-20: verify goes here
+    graph.add_edge("render", END)
+    return graph.compile()
+
+
+def load_context(
+    repo: Path,
+    chunker: str,
+    settings: Settings,
+    adapter: ModelAdapter,
+    report_format: ReportFormat = "markdown",
+    index_root: Path = INDEX_ROOT,
+    embed_fn: EmbedFn = embed,
+) -> tuple[ReviewContext, str]:
+    """The context for reviewing a diff against repo, and its index id.
+
+    Raises IndexNotFoundError rather than building a missing index.
+    """
+    repo_name = repo.resolve().name
+    directory = index_dir(repo_name, chunker, index_root)
+    if not (directory / CHUNKS_FILE).is_file():
+        raise IndexNotFoundError(
+            f"no {chunker} index for '{repo_name}' at {directory}; "
+            f"run `chreq index {repo} --chunker {chunker}` first"
+        )
+    chunks, vectors = read_store(directory)
+    retriever = make_retriever(settings.retriever, chunks, vectors, settings, embed_fn)
+    ctx = ReviewContext(
+        repo=repo,
+        settings=settings,
+        index_chunks=chunks,
+        retriever=retriever,
+        adapter=adapter,
+        report_format=report_format,
+    )
+    return ctx, f"{repo_name}/{chunker}"
+
+
+def run_review(ctx: ReviewContext, diff: str, index_id: str) -> ReviewState:
+    """Run the graph once on diff and return the final state."""
+    result = build_graph(ctx).invoke(ReviewState(diff=diff, index_id=index_id))
+    return ReviewState.model_validate(result)

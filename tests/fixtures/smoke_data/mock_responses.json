@@ -23,7 +23,7 @@
               "line": 25,
               "severity": "high",
               "claim": "late_fee_cents takes (today, due) but is now called with (invoice.due, today), so days_late is negative and overdue invoices owe no late fee.",
-              "evidence_chunk_ids": [0],
+              "evidence_chunk_ids": [2, 10],
               "suggested_test": "An invoice 10 days overdue should owe its balance plus 5 * DAILY_FEE_CENTS."
             }
           ]

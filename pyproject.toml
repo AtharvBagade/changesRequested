@@ -18,6 +18,7 @@ dependencies = [
     "anthropic>=2.19",
     "openai>=1.40",
     "google-genai>=3.9",
+    "langgraph>=1.0",
     "pytest>=8",
     "ruff>=0.5",
 ]

@@ -32,13 +32,18 @@ INV = "shelf/inventory.py"
 runner = CliRunner()
 
 
-def _apply(repo: Path, diff: str, tmp_path: Path) -> Path:
-    """Apply diff with git to a copy of repo and return the copy."""
+def _apply(repo: Path, diff: str, tmp_path: Path, zero_context: bool = True) -> Path:
+    """Apply diff with git to a copy of repo and return the copy.
+
+    With zero_context=False the diff must apply as a normal diff, without
+    `--unidiff-zero`.
+    """
     copy = tmp_path / "repo"
     shutil.copytree(repo, copy)
     env = {**os.environ, "GIT_CEILING_DIRECTORIES": str(tmp_path)}
+    flags = ["--unidiff-zero"] if zero_context else []
     subprocess.run(
-        ["git", "apply", "--unidiff-zero", "-"],
+        ["git", "apply", *flags, "-"],
         cwd=copy,
         env=env,
         input=diff,
@@ -197,6 +202,91 @@ def test_edits_at_end_of_file_without_final_newline(tmp_path: Path) -> None:
         tmp_path, [Edit(file="a.py", line=2, old=["two"], new=["2"])]
     )
     assert problems == ["a.py:2: touches the end of a file with no final newline"]
+
+
+def test_context_lines_surround_the_hunk(tmp_path: Path) -> None:
+    edit = Edit(
+        file=INV,
+        line=26,
+        old=["        if item.quantity < quantity:"],
+        new=["        if item.quantity <= quantity:"],
+    )
+
+    diff = build_diff(REPO, [edit], context=3)
+
+    assert diff == (
+        f"diff --git a/{INV} b/{INV}\n"
+        f"--- a/{INV}\n"
+        f"+++ b/{INV}\n"
+        "@@ -23,7 +23,7 @@\n"
+        " \n"
+        "     def remove(self, sku: str, quantity: int) -> None:\n"
+        "         item = self.items[sku]\n"
+        "-        if item.quantity < quantity:\n"
+        "+        if item.quantity <= quantity:\n"
+        '             raise ValueError(f"only {item.quantity} of {sku} left")\n'
+        "         item.quantity -= quantity\n"
+        " \n"
+    )
+    patched = _apply(REPO, diff, tmp_path, zero_context=False)
+    assert _lines(patched / INV)[25] == "        if item.quantity <= quantity:"
+
+
+def test_close_edits_merge_into_one_hunk(tmp_path: Path) -> None:
+    case = load_retrieval_cases(DATA / "cases_valid.jsonl")[1]
+    assert isinstance(case, DiffCase)
+
+    diff = build_diff(REPO, case.edits, context=3)
+
+    inventory_part = diff.split("diff --git")[1]
+    assert inventory_part.count("@@ -") == 1  # edits at 25 and 28 are 2 apart
+    assert "@@ -22,10 +22,12 @@\n" in inventory_part
+    with_context = _apply(REPO, diff, tmp_path / "a", zero_context=False)
+    zero_context = _apply(REPO, build_diff(REPO, case.edits), tmp_path / "b")
+    for file in (INV, "shelf/pricing.py"):
+        assert _lines(with_context / file) == _lines(zero_context / file)
+
+
+def test_distant_edits_stay_separate_hunks_and_compose(tmp_path: Path) -> None:
+    edits = [
+        Edit(file=INV, line=1, old=[], new=["# header"]),
+        Edit(
+            file=INV,
+            line=21,
+            old=["        else:", "            item.quantity += quantity"],
+            new=[],
+        ),
+        Edit(file=INV, line=36, old=[], new=["", "# footer"]),
+    ]
+
+    diff = build_diff(REPO, edits, context=3)
+
+    assert diff.count("@@ -") == 3
+    assert "@@ -1,3 +1,4 @@\n" in diff  # context clamped at the top of the file
+    assert "@@ -18,8 +19,6 @@\n" in diff
+    assert "@@ -33,3 +32,5 @@\n" in diff  # and at the bottom
+    patched = _apply(REPO, diff, tmp_path / "a", zero_context=False)
+    expected = _apply(REPO, build_diff(REPO, edits), tmp_path / "b")
+    assert _lines(patched / INV) == _lines(expected / INV)
+
+
+def test_context_reaching_a_missing_final_newline_applies(tmp_path: Path) -> None:
+    repo = tmp_path / "src"
+    repo.mkdir()
+    (repo / "a.py").write_text("one\ntwo\nthree")
+
+    diff = build_diff(repo, [Edit(file="a.py", line=1, old=["one"], new=["1"])], 3)
+
+    assert diff.endswith(" three\n\\ No newline at end of file\n")
+    patched = _apply(repo, diff, tmp_path / "out", zero_context=False)
+    assert (patched / "a.py").read_text() == "1\ntwo\nthree"
+
+
+def test_negative_context_raises() -> None:
+    edit = Edit(file=INV, line=1, old=[], new=["x"])
+
+    with pytest.raises(ValueError, match="context"):
+        build_diff(REPO, [edit], context=-1)
 
 
 def test_same_start_line_is_an_overlap() -> None:
