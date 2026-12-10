@@ -1,0 +1,46 @@
+"""Real-call smoke tests. They cost money, so plain `pytest` deselects them.
+
+Run with: pytest -m manual tests/test_models_manual.py
+Needs ANTHROPIC_API_KEY and a real model id for claude-main in config.yaml.
+"""
+
+import os
+from pathlib import Path
+
+import pytest
+from dotenv import load_dotenv
+from pydantic import BaseModel
+
+from changesrequested.config import read_config
+from changesrequested.models.factory import make_adapter
+
+REPO = Path(__file__).resolve().parents[1]
+
+pytestmark = pytest.mark.manual
+
+
+class Capital(BaseModel):
+    country: str
+    capital: str
+
+
+def test_claude_smoke(tmp_path: Path) -> None:
+    load_dotenv(REPO / ".env")
+    if not os.environ.get("ANTHROPIC_API_KEY"):
+        pytest.skip("ANTHROPIC_API_KEY not set")
+    entry = read_config(REPO / "config.yaml").get_model("claude-main")
+    adapter = make_adapter(entry, cache_dir=tmp_path)
+
+    prompt = "Return the capital of France as JSON with keys country and capital."
+    result = adapter.generate_structured(prompt, Capital)
+
+    assert result.failure is None, result.failure
+    assert result.output is not None
+    assert result.output.capital.lower() == "paris"
+    assert result.usage.tokens_in > 0
+    assert result.usage.tokens_out > 0
+    assert result.latency_s > 0
+
+    again = adapter.generate_structured(prompt, Capital)
+    assert again.cached
+    assert again.output == result.output

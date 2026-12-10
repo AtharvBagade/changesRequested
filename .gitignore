@@ -33,3 +33,6 @@ corpora/
 
 # Indexes built by chreq index
 indexes/
+
+# Model response cache (CR-15)
+.chreq-cache/
