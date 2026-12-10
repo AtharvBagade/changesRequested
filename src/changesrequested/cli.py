@@ -1,6 +1,7 @@
 """Command-line entry point for chreq."""
 
 from pathlib import Path
+from typing import Annotated
 
 import typer
 from dotenv import load_dotenv
@@ -12,6 +13,8 @@ from changesrequested.config import (
     endpoint_reachable,
     read_config,
 )
+from changesrequested.evals.cases import EvalDataError
+from changesrequested.evals.validate import validate_bugs_file, validate_cases_file
 
 app = typer.Typer(
     help="Review a code diff using retrieval over the surrounding repo.",
@@ -20,6 +23,8 @@ app = typer.Typer(
 )
 config_app = typer.Typer(help="Inspect config.yaml.", no_args_is_help=True)
 app.add_typer(config_app, name="config")
+data_app = typer.Typer(help="Check labeled eval data.", no_args_is_help=True)
+app.add_typer(data_app, name="data")
 
 
 @app.callback()
@@ -80,3 +85,39 @@ def check() -> None:
     if usable == 0:
         typer.echo("error: no usable models", err=True)
         raise typer.Exit(code=1)
+
+
+@data_app.command()
+def validate(
+    repo: Annotated[Path, typer.Option(help="Checkout the data was labeled against.")],
+    cases: Annotated[
+        Path | None, typer.Option(help="Retrieval cases JSONL file.")
+    ] = None,
+    bugs: Annotated[
+        Path | None, typer.Option(help="Seeded-bug manifest JSONL file.")
+    ] = None,
+) -> None:
+    """Check retrieval cases or a seeded-bug manifest against a repo checkout."""
+    if (cases is None) == (bugs is None):
+        typer.echo("error: pass exactly one of --cases or --bugs", err=True)
+        raise typer.Exit(code=2)
+    if not repo.is_dir():
+        typer.echo(f"error: repo not found: {repo}", err=True)
+        raise typer.Exit(code=2)
+
+    try:
+        if cases is not None:
+            path, report = cases, validate_cases_file(cases, repo)
+        else:
+            assert bugs is not None
+            path, report = bugs, validate_bugs_file(bugs, repo)
+    except EvalDataError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from None
+
+    for failure in report.failures:
+        typer.echo(str(failure))
+    if report.failures:
+        typer.echo(f"{path}: {len(report.failures)} failures", err=True)
+        raise typer.Exit(code=1)
+    typer.echo(f"{path}: {report.parsed} records ok")

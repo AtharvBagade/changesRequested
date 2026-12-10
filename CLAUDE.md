@@ -26,6 +26,7 @@ These are filled in as the tickets land. Update this section in the same PR that
 - Lint: `ruff check .`
 - Check config: `chreq config check`
 - Fetch corpora: `./scripts/fetch_corpora.sh`
+- Validate eval data: `chreq data validate --repo <checkout> --cases evals/retrieval_cases.jsonl` (or `--bugs evals/seeded_bugs/manifest.jsonl`)
 
 ## Conventions
 
