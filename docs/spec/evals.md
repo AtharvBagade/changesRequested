@@ -51,7 +51,10 @@ One JSON line per config, case and run in `results/*.jsonl`.
 
 ```json
 {"study": "A", "config": "A1", "chunker": "naive", "retriever": "vector", "k": 8,
- "embedding_model": "<id>", "corpus": "structlog", "corpus_commit": "<pinned sha>",
+ "embedding_model": "<id>", "rerank_model": null,
+ "versions": {"python": "3.11.9", "numpy": "2.4.6", "rank-bm25": "0.2.2",
+              "sentence-transformers": "6.3.0", "torch": "2.15.0", "transformers": "5.24.1"},
+ "corpus": "structlog", "corpus_commit": "<pinned sha>",
  "index_chunks": 212, "index_build_s": 4.81, "date": "<YYYY-MM-DD>", "commit": "<git sha>",
  "case": "r017", "kind": "diff", "split": "heldout",
  "hit_at_5": true, "hit_at_8": true, "first_hit_rank": 2, "rr": 0.5,
@@ -69,8 +72,16 @@ One JSON line per config, case and run in `results/*.jsonl`.
 - **`latency_s`:** wall time of the `retrieve` call for the case, including embedding the query (and reranking, for A5). Before the first case, the runner makes one untimed warm-up `retrieve` per config, so models a retriever loads lazily, such as the cross-encoder, which can take several seconds, are not counted in any case's latency.
 - **`index_build_s`:** wall time of `build_index` (chunk, embed, write the store) into a fresh temporary directory, once per run. The runner never reuses or writes `indexes/`. The embedding model is loaded before the clock starts, so the build time does not include loading it.
 - **`corpus_commit`:** the repo's pin from the `CORPORA` list in `scripts/fetch_corpora.sh`, matched by the repo's directory name, or null for an unpinned repo such as a test fixture. A pinned repo that is its own git checkout must be at its pin, or the run fails.
+- **`rerank_model`:** `settings.rerank_model` for A5 (`hybrid_rerank`), null for every other config.
+- **`versions`:** the Python version and the installed versions of `study_a.PINNED_PACKAGES` (numpy, rank-bm25, sentence-transformers, torch, transformers), read with `importlib.metadata` when the config runs; null for a package that is not installed. `chreq report` prints these, so the README shows what ran rather than what is installed when the report is made.
 - **`commit`:** this repo's `git rev-parse HEAD` in the working directory, or null outside git.
 - **`retrieved`:** the location of each retrieved chunk, best first, for failure analysis.
+
+## Report
+
+`chreq report [--results <dir>] [--readme README.md] [--check]` (`changesrequested.evals.report`) renders each README table from results files between a pair of marker comments, `<!-- chreq:<name>:start -->` and `<!-- chreq:<name>:end -->`. Only the text between the markers is replaced; the rest of the README is kept byte for byte. `--results` defaults to `results_dir` in `config.yaml`. Each marker must appear exactly once, or the command fails and writes nothing. `--check` writes nothing and exits 1 if the README differs from what would be rendered. The output depends only on the results files, so rerunning on the same results gives a byte-identical README. `report.SECTIONS` maps each marker name to its renderer; Study B adds its own entry and markers.
+
+**Study A** (`study-a` markers) reads `<results>/study_a/<config>.jsonl` for A1 to A6. Above the tables it prints the pinned values: corpus and `corpus_commit`, `embedding_model`, the A5 `rerank_model` when A5 has results, `k`, the `versions` of every package, and each config's run `date` and short `commit`. Every line must agree on corpus, corpus commit, embedding model, `k` and `versions`, and each config's lines on their date, commit, index build time and reranker; any disagreement or missing field fails the report rather than printing one value. Then come two tables, held-out cases first and tuning cases separately, with one row per config in A1 to A6 order. A config without a results file is shown as `missing`, not dropped. Columns: cases, hit@5 and hit@8 as `n/N (pct%)`, MRR to 2 decimals, recall@8 pooled as `found/total (pct%)`, average tokens, mean latency and index build time. With no Study A results at all, the block says so.
 
 ## Rules
 

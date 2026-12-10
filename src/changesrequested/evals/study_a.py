@@ -5,7 +5,9 @@ The configs, metrics and results line are defined in docs/spec/retrieval.md
 """
 
 import datetime
+import importlib.metadata
 import json
+import platform
 import subprocess
 import tempfile
 import time
@@ -31,6 +33,15 @@ HIT_KS = (5, 8)
 CHARS_PER_TOKEN = 4
 PINS_SCRIPT = Path("scripts/fetch_corpora.sh")
 WARM_UP_QUERY = "warm up"
+# Distributions whose versions can change a Study A number. Recorded in every
+# line so `chreq report` prints what ran, not what is installed at report time.
+PINNED_PACKAGES = (
+    "numpy",
+    "rank-bm25",
+    "sentence-transformers",
+    "torch",
+    "transformers",
+)
 
 Case = DiffCase | QuestionCase
 
@@ -110,6 +121,17 @@ def read_pins(script: Path = PINS_SCRIPT) -> dict[str, str]:
     return pins
 
 
+def package_versions() -> dict[str, str | None]:
+    """Python and PINNED_PACKAGES versions, None for a package not installed."""
+    versions: dict[str, str | None] = {"python": platform.python_version()}
+    for name in PINNED_PACKAGES:
+        try:
+            versions[name] = importlib.metadata.version(name)
+        except importlib.metadata.PackageNotFoundError:
+            versions[name] = None
+    return versions
+
+
 def corpus_commit(repo: Path, pins: dict[str, str]) -> str | None:
     """The repo's pinned commit, or None for an unpinned repo such as a fixture.
 
@@ -178,6 +200,10 @@ def run_config(
         "retriever": config.retriever,
         "k": K,
         "embedding_model": settings.embedding_model,
+        "rerank_model": (
+            settings.rerank_model if config.retriever == "hybrid_rerank" else None
+        ),
+        "versions": package_versions(),
         "corpus": repo.resolve().name,
         "corpus_commit": commit,
         "index_chunks": len(chunks),

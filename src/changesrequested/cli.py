@@ -17,6 +17,7 @@ from changesrequested.config import (
 from changesrequested.evals import study_a
 from changesrequested.evals.cases import EvalDataError, load_retrieval_cases
 from changesrequested.evals.edits import EditError
+from changesrequested.evals.report import ReportError, render_readme
 from changesrequested.evals.validate import validate_bugs_file, validate_cases_file
 from changesrequested.indexing.build import build_index
 from changesrequested.indexing.chunkers import CHUNKERS
@@ -38,11 +39,6 @@ app.add_typer(eval_app, name="eval")
 def main() -> None:
     # Keys in ./.env fill in env vars that are not already set.
     load_dotenv(Path(".env"))
-
-
-def _not_implemented(command: str) -> None:
-    typer.echo(f"chreq {command}: not implemented yet", err=True)
-    raise typer.Exit(code=1)
 
 
 @app.command()
@@ -152,9 +148,35 @@ def eval_retrieval(
 
 
 @app.command()
-def report() -> None:
-    """Render README tables from results/."""
-    _not_implemented("report")
+def report(
+    results: Annotated[
+        Path | None,
+        typer.Option(help="Results directory [default: results_dir in config.yaml]."),
+    ] = None,
+    readme: Annotated[
+        Path, typer.Option(help="README to update between its marker comments.")
+    ] = Path("README.md"),
+    check: Annotated[
+        bool, typer.Option(help="Write nothing; exit 1 if the README is out of date.")
+    ] = False,
+) -> None:
+    """Render README tables from results/ between marker comments."""
+    try:
+        results_dir = results or read_config().settings.results_dir
+        current = readme.read_bytes().decode("utf-8")
+        rendered = render_readme(current, results_dir)
+    except (ConfigError, ReportError, OSError, ValueError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from None
+    if check:
+        if rendered != current:
+            typer.echo(f"{readme} is out of date (run chreq report)", err=True)
+            raise typer.Exit(code=1)
+        typer.echo(f"{readme} is up to date")
+        return
+    if rendered != current:
+        readme.write_bytes(rendered.encode("utf-8"))
+    typer.echo(f"rendered {results_dir} into {readme}")
 
 
 @config_app.command()
