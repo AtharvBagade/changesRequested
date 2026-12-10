@@ -30,3 +30,6 @@ ENV/
 
 # Eval corpora, checked out by scripts/fetch_corpora.sh
 corpora/
+
+# Model response cache (CR-15)
+.chreq-cache/

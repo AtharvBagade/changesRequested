@@ -14,6 +14,7 @@ dependencies = [
     "python-dotenv>=1",
     "numpy>=2",
     "sentence-transformers>=3",
+    "anthropic>=2.19",
     "pytest>=8",
     "ruff>=0.5",
 ]
@@ -33,3 +34,7 @@ extend-select = ["I", "UP", "B"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Manual tests call real model APIs and cost money. Deselected by default; run
+# them with `pytest -m manual`.
+addopts = "-m 'not manual'"
+markers = ["manual: calls a real model API; run explicitly with -m manual"]

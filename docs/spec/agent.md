@@ -16,6 +16,15 @@ ModelAdapter.generate_structured(prompt, schema) -> validated object + usage + l
 - Schema failures are reported in the result, never raised, so they can be counted.
 - Prompts and the graph are identical across models. A per-model prompt tweak is recorded as a finding, never applied silently.
 
+### Contract (`src/changesrequested/models/`)
+
+- `base.py`: `ModelAdapter` protocol with `entry` (the config entry) and `generate_structured(prompt: str, schema: type[T]) -> StructuredResult[T]`, where `T` is a Pydantic model. `StructuredResult` has `output` (`T` or `None`), `usage` (`tokens_in`, `tokens_out`), `latency_s`, `model` (the entry's model id), `failure` and `cached`. `failure` is a `SchemaFailure` with `raw_text` and `error`, set whenever `output` is `None`: invalid JSON, a validation error, or an unfinished call (`stop_reason` refusal or max tokens). API and network errors still raise.
+- A provider adapter subclasses `BaseAdapter` and implements only `_complete(prompt, schema) -> RawCompletion` (text, usage, latency, optional error). `BaseAdapter` does caching and validation, so they behave the same for every provider.
+- `factory.py`: `make_adapter(entry, *, cache_dir=DEFAULT_CACHE_DIR)` returns the adapter for the entry's `provider`. Adapters register by import path in `ADAPTERS`. `cache_dir=None` turns caching off.
+- `cache.py`: one JSON file per call at `.chreq-cache/responses/<key>.json` (gitignored, relative to the working directory). The key is a SHA-256 of the prompt, the schema's JSON schema and the full model entry. The raw completion is cached, not the parsed object, and it is validated again on every hit. A hit makes no API call and reports the original call's usage and latency with `cached=True`.
+- Temperature: 0 where the provider accepts it. The Claude adapter sends none, because current Anthropic API versions reject sampling parameters, so the provider default is the lowest setting available. Claude runs with its default thinking and effort; thinking tokens count in `tokens_out`.
+- Repeats: identical calls hit the cache, so the 3 runs per case in Study B need something that differs per run in the key. That is decided with the Study B runner, not here.
+
 ## State
 
 A Pydantic model passed between nodes: `diff`, `index_id`, `queries`, `chunks`, `attempts`, `sufficient`, `findings`, `dropped_findings`, `errors`, and `usage` (tokens in and out, latency per node).
