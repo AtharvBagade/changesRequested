@@ -21,7 +21,7 @@ from changesrequested.agent.nodes import (
     estimate_tokens,
     retrieve,
 )
-from changesrequested.agent.prompts import analyze_prompt
+from changesrequested.agent.prompts import analyze_prompt, grade_context_prompt
 from changesrequested.agent.state import ReviewState
 from changesrequested.cli import app
 from changesrequested.config import MockModel, Settings
@@ -30,6 +30,7 @@ from changesrequested.evals.edits import build_diff
 from changesrequested.indexing.build import chunk_repo, index_dir
 from changesrequested.indexing.store import write_store
 from changesrequested.models.factory import make_adapter
+from changesrequested.retrieval.base import Retriever, ScoredChunk
 
 FIXTURES = Path(__file__).parent / "fixtures"
 SMOKE_REPO = FIXTURES / "smoke_repo"
@@ -315,10 +316,14 @@ def test_graph_runs_end_to_end_and_catches_the_seeded_bug(index_root: Path) -> N
         "parse_diff",
         "build_queries",
         "retrieve",
+        "grade_context",
+        "rewrite_query",
+        "retrieve",
+        "grade_context",
         "analyze",
         "render",
     ]
-    analyze_usage = state.usage[3]
+    analyze_usage = state.usage[-2]
     assert analyze_usage.tokens_in > 0 and analyze_usage.tokens_out > 0
     assert state.report.startswith("# Review\n")
     assert "### 1. ledger/invoices.py:25 (high)" in state.report
@@ -353,7 +358,10 @@ def test_schema_failure_is_recorded_and_the_graph_finishes(
     index_root: Path, tmp_path: Path
 ) -> None:
     responses = tmp_path / "bad.json"
-    responses.write_text(json.dumps({"Analysis": ["not json"]}))
+    sufficient = {"sufficient": True, "missing": []}
+    responses.write_text(
+        json.dumps({"ContextGrade": [sufficient], "Analysis": ["not json"]})
+    )
     ctx, index_id = context(index_root, responses=responses)
     bug_diff, _ = smoke_diffs()
 
@@ -378,12 +386,161 @@ def test_json_report(index_root: Path) -> None:
     assert [u["node"] for u in report["usage"]][-1] == "analyze"
 
 
+# Context grading and the retry loop
+
+
+class RecordingRetriever:
+    """Wraps a retriever and records every query it is asked."""
+
+    def __init__(self, inner: Retriever) -> None:
+        self.inner = inner
+        self.queries: list[str] = []
+
+    def retrieve(self, query: str, k: int) -> list[ScoredChunk]:
+        self.queries.append(query)
+        return self.inner.retrieve(query, k)
+
+
+def nodes_run(state: ReviewState) -> list[str]:
+    return [u.node for u in state.usage]
+
+
+def write_responses(tmp_path: Path, grades: list[Any]) -> Path:
+    path = tmp_path / "responses.json"
+    path.write_text(
+        json.dumps(
+            {
+                "ContextGrade": grades,
+                "RewrittenQueries": [{"queries": ["DAILY_FEE_CENTS"]}],
+                "Analysis": [{"findings": []}],
+            }
+        )
+    )
+    return path
+
+
+def test_insufficient_grade_forces_one_retry(index_root: Path) -> None:
+    ctx, index_id = context(index_root)
+    ctx.retriever = recorder = RecordingRetriever(ctx.retriever)
+    bug_diff, _ = smoke_diffs()
+
+    state = run_review(ctx, bug_diff, index_id)
+
+    assert state.attempts == 2
+    assert nodes_run(state).count("rewrite_query") == 1
+    assert nodes_run(state).count("grade_context") == 2
+    assert state.sufficient is True
+    assert state.missing == []
+    rewritten = "def late_fee_cents(today: date, due: date) -> int"
+    assert [(q.text, q.source) for q in state.queries[1:]] == [
+        (rewritten, "rewrite_query:1")
+    ]
+    # Round 1 ran the original query; round 2 ran the old one and the new one.
+    original = state.queries[0].text
+    assert recorder.queries == [original, original, rewritten]
+    usage = {u.node: u for u in state.usage}
+    assert usage["grade_context"].tokens_in > 0
+    assert usage["rewrite_query"].tokens_out > 0
+    assert state.errors == []
+
+
+def test_sufficient_grade_goes_straight_to_analyze(index_root: Path) -> None:
+    ctx, index_id = context(index_root)
+    _, clean_diff = smoke_diffs()
+
+    state = run_review(ctx, clean_diff, index_id)
+
+    assert state.attempts == 1
+    assert state.sufficient is True
+    assert nodes_run(state)[2:] == ["retrieve", "grade_context", "analyze", "render"]
+
+
+def test_attempts_stop_at_the_configured_cap(index_root: Path, tmp_path: Path) -> None:
+    never = {"sufficient": False, "missing": ["the fee schedule"]}
+    responses = write_responses(tmp_path, [never])
+    for cap in (2, 3):
+        settings = Settings(retriever="bm25", max_attempts=cap)
+        ctx, index_id = context(index_root, responses=responses, settings=settings)
+        bug_diff, _ = smoke_diffs()
+
+        state = run_review(ctx, bug_diff, index_id)
+
+        assert state.attempts == cap
+        assert nodes_run(state).count("retrieve") == cap
+        assert nodes_run(state).count("rewrite_query") == cap - 1
+        assert nodes_run(state)[-2:] == ["analyze", "render"]
+        # The last grade is kept: the review went ahead on insufficient context.
+        assert state.sufficient is False
+        assert state.missing == ["the fee schedule"]
+
+
+def test_grading_schema_failure_goes_on_to_analyze(
+    index_root: Path, tmp_path: Path
+) -> None:
+    responses = write_responses(tmp_path, ["not json"])
+    ctx, index_id = context(index_root, responses=responses)
+    bug_diff, _ = smoke_diffs()
+
+    state = run_review(ctx, bug_diff, index_id)
+
+    assert state.attempts == 1
+    assert state.sufficient is None
+    assert "rewrite_query" not in nodes_run(state)
+    assert nodes_run(state)[-2:] == ["analyze", "render"]
+    [error] = state.errors
+    assert error.startswith("grade_context: schema failure:")
+
+
+def test_rewrite_schema_failure_is_recorded_and_the_loop_ends(
+    index_root: Path, tmp_path: Path
+) -> None:
+    responses = tmp_path / "responses.json"
+    responses.write_text(
+        json.dumps(
+            {
+                "ContextGrade": [{"sufficient": False, "missing": ["x"]}],
+                "RewrittenQueries": ["not json"],
+                "Analysis": [{"findings": []}],
+            }
+        )
+    )
+    ctx, index_id = context(index_root, responses=responses)
+    bug_diff, _ = smoke_diffs()
+
+    state = run_review(ctx, bug_diff, index_id)
+
+    assert state.attempts == 2
+    assert len(state.queries) == 1  # no new queries
+    [error] = state.errors
+    assert error.startswith("rewrite_query: schema failure:")
+
+
+def test_grade_prompt_shows_the_diff_and_labeled_chunks(index_root: Path) -> None:
+    ctx, index_id = context(index_root)
+    bug_diff, _ = smoke_diffs()
+
+    state = run_review(ctx, bug_diff, index_id)
+    prompt = grade_context_prompt(state.diff, state.chunks)
+
+    assert "late_fee_cents(invoice.due, today)" in prompt
+    assert "### chunk 2: ledger/fees.py lines 10-18 (late_fee_cents)" in prompt
+    assert '"missing"' in prompt
+
+
 def test_graph_has_the_skeleton_nodes(index_root: Path) -> None:
     ctx, _ = context(index_root)
 
     nodes = set(build_graph(ctx).get_graph().nodes)
 
-    assert {"parse_diff", "build_queries", "retrieve", "analyze", "render"} <= nodes
+    assert {
+        "parse_diff",
+        "build_queries",
+        "retrieve",
+        "grade_context",
+        "rewrite_query",
+        "analyze",
+        "render",
+    } <= nodes
 
 
 def test_missing_index_raises(tmp_path: Path) -> None:

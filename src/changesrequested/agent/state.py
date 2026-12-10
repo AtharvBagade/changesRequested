@@ -85,8 +85,10 @@ class ReviewState(BaseModel):
     files: list[FileChange] = Field(default_factory=list)
     queries: list[Query] = Field(default_factory=list)
     chunks: list[ContextChunk] = Field(default_factory=list)
-    attempts: int = 0  # retrieval rounds run; CR-19's loop reads it
-    sufficient: bool | None = None  # set by grade_context (CR-19)
+    attempts: int = 0  # retrieval rounds run, capped by settings.max_attempts
+    # Set by grade_context; None until graded or when grading failed.
+    sufficient: bool | None = None
+    missing: list[str] = Field(default_factory=list)  # grade_context's list
     findings: list[Finding] = Field(default_factory=list)
     dropped_findings: list[Finding] = Field(default_factory=list)  # CR-20
     errors: list[str] = Field(default_factory=list)

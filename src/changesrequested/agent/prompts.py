@@ -41,12 +41,74 @@ labeled with its id, file and line range.
 {chunks}
 """
 
+GRADE_CONTEXT = """\
+You are preparing to review a change to a Python repository. Below are the \
+diff and the code retrieved from the repository so far. Do not review the \
+change yet. Decide whether the context is enough to judge whether the change \
+is correct: the definitions the changed code calls, the code that calls it, \
+and the tests that cover it.
+
+Give:
+- sufficient: true if the context is enough, false if something needed is \
+missing.
+- missing: what is missing, one item per entry, each naming a specific \
+function, class, constant or test and why it is needed. Leave it empty when \
+sufficient is true.
+
+Answer with JSON only: {{"sufficient": ..., "missing": [...]}}
+
+## Diff
+
+```diff
+{diff}
+```
+
+## Context
+
+Code retrieved from the repository as it was before the change. Each chunk is \
+labeled with its id, file and line range.
+
+{chunks}
+"""
+
+REWRITE_QUERY = """\
+You are searching a Python repository for code needed to review a change. \
+The code retrieved so far lacks the information listed below. Write one \
+search query per item. A query is matched against code chunks (functions, \
+classes, tests), so use the names, signatures and words that would appear in \
+that code.
+
+Answer with JSON only: {{"queries": [...]}}
+
+## Diff
+
+```diff
+{diff}
+```
+
+## Missing information
+
+{missing}
+"""
+
 NO_CONTEXT = "(no chunks were retrieved)"
 
 
 def analyze_prompt(diff: str, chunks: list[ContextChunk]) -> str:
-    rendered = "\n\n".join(_chunk(chunk) for chunk in chunks) or NO_CONTEXT
-    return ANALYZE.format(diff=diff.rstrip("\n"), chunks=rendered)
+    return ANALYZE.format(diff=diff.rstrip("\n"), chunks=_chunks(chunks))
+
+
+def grade_context_prompt(diff: str, chunks: list[ContextChunk]) -> str:
+    return GRADE_CONTEXT.format(diff=diff.rstrip("\n"), chunks=_chunks(chunks))
+
+
+def rewrite_query_prompt(diff: str, missing: list[str]) -> str:
+    items = "\n".join(f"- {item}" for item in missing)
+    return REWRITE_QUERY.format(diff=diff.rstrip("\n"), missing=items)
+
+
+def _chunks(chunks: list[ContextChunk]) -> str:
+    return "\n\n".join(_chunk(chunk) for chunk in chunks) or NO_CONTEXT
 
 
 def _chunk(chunk: ContextChunk) -> str:
